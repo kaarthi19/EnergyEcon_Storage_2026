@@ -128,8 +128,10 @@ the files by name, at any depth.
 
 - [`data/DATA_SOURCES.md`](data/DATA_SOURCES.md) lists each of the seven files: vintage,
   terms, the module that reads it, and its known quirks. The quirks include the +8 h
-  timestamp shift in the Part 1 stacks (the cause of the period-33 duplicates), the June
-  stacks copied from July, and mixed timestamp formats.
+  timestamp shift in the 3-30 June rows of the Part 1 stacks (the cause of the period-33
+  duplicates; EMA's notice of 4 Dec 2026 confirms the fix: period numbers are the
+  reference), the publication column that EMA says to disregard (a stack row is published
+  at its period + 28 days), the June stacks copied from July, and mixed timestamp formats.
 - [`data/README.md`](data/README.md) explains where to put the data.
 
 Caches, bids, plans, manifests and figures go to `--work-dir` and are never committed.
@@ -223,6 +225,7 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
   | `terminal_soc_frac` | 0.5 | minimum SOC at the end of the month, under every convention |
   | `bess_ramp_mw` | 42.0 | largest change of the energy schedule per period (0 = no limit) |
   | `gate_closure_min` | 65 | information cut: data for period T must be available by T - 65 min |
+  | `stack_pub_rule` | `"ts_plus_28d"` | an offer-stack row is published at its corrected period time + 28 days (EMA's notice of 4 Dec 2026), so it is usable for T iff ts + 28 d <= T - 65 min; `"column"` (the file's `assumed_publication_time_sgt`, 8 h later) is the pre-notice conservative reading |
   | `[strategy.full] charge_cap_mw`, `discharge_cap_mw`, `event_discharge_cap_mw` | 50, 50, 100 | size caps of the energy actions (MW) |
   | `[strategy.full] guard_margin_mw`, `guard_price` | 300, 400 | charging bans and the lead-2 h charge guard |
   | `[strategy.full] refine` | `"guard"` | `"none"`, `"guard"` or `"lead2"` (gate-time re-optimisation) |

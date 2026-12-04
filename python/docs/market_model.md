@@ -123,7 +123,9 @@ forecast never depends on earlier solves).
   (`bias_correction=True`) but is off: it made lead-2 h error slightly worse.
 - **Stack** (`stackmodel.py`). log price = base(unit, band, period of day) + factor; the
   factor is regressed on stack outage MW and weekend. The forecast for T blends the 7 most
-  recent published stacks for T's period of day (publication per row, so lags of 29+ days),
+  recent published stacks for T's period of day (a stack is published at its period + 28 d
+  and must be published by the decision time, so the same period of day lags 29+ days at a
+  period's gate and 30 days, 29 for 00:00, in the day-ahead plan made at 00:00 the day before),
   normalised to zero outage and weekday, rescaled to T's expected outage and day type, with
   outaged units restored. Stack periods that are exact copies of a published period 28 days
   later (EMA's June files) are left out of the fit.

@@ -10,8 +10,12 @@ Tests marked `data` run only when `BESSBID_DATA_DIR` is set. They check the foll
 - file discovery;
 - row counts and gap-free series;
 - the shift fix (the kept copy reproduces clearing prices);
-- the November information cut (stacks up to Oct 3 14:30 at Nov 1 00:00; lead 2 h for all
-  1440 periods);
+- the timestamp fix equals EMA's rule (the 3-30 June Part-1 rows, and only those, move
+  back 8 h);
+- the November information cut under EMA's publication rule, ts + 28 d (stacks up to
+  Oct 3 22:30 at Nov 1 00:00's gate, Oct 3 00:00 for the day-ahead plan made at Oct 31 00:00,
+  the test stack file from Nov 1 01:30; Oct 3 14:30 under the pre-notice `"column"`
+  reading; lead 2 h for all 1440 periods);
 - a full `generate` run on EMA's real template.
 
 Engine and backtest tests (`test_engine.py`, `test_backtest.py`) run on small synthetic

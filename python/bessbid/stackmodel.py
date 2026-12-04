@@ -9,7 +9,9 @@ that log offer prices follow
     factor(t)      = a + beta * outage_mw(t) + w * weekend(t)   (one fit per product).
 
 The stack for a future period T is forecast from the latest *published* stacks for the same
-period of day (stack publication lags >= 29 days, enforced per row through the InfoSet),
+period of day (a stack row is published at its period + 28 days and must be published by
+the decision time, so the same period of day lags >= 29 days; enforced per row through the
+InfoSet),
 normalised by the factor model to zero outage and weekday, averaged in logs over up to
 ``n_lags`` days, and re-scaled to T's expected outage and day type. Outaged units are
 restored to their typical (non-outage) offer quantities; the expected outage for T is then

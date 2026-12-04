@@ -13,11 +13,20 @@ Files are found by name pattern anywhere below ``data_dir`` (EMA's folder layout
 folders and prefixes names with "(Part 1)"). Nothing is ever written into the data folder;
 parquet caches go to ``<work_dir>/cache`` and are keyed by file name, size and mtime.
 
-Stack timestamps: in the first 28 days of the Part-1 stack file ``period_sgt`` is 8 hours
-later than the trading period named by the ``period`` column. The true start time is rebuilt
-from the label's trading date and ``period`` (``date + (period-1)*30 min``), taking the
-calendar day that puts it nearest to the label. Duplicates are dropped only after that fix,
-and the (ts, facility, product, band) key must then be unique.
+Trading period timestamps (EMA notice of 4 Dec 2026): the ``period`` number is the
+reference (Period 1 = 00:00 SGT, Period 2 = 00:30, ...). Wherever ``period_sgt`` disagrees
+with it, the start time is rebuilt from the label's trading date and ``period``
+(``date + (period-1)*30 min``), taking the calendar day that puts it nearest to the label
+(:func:`rebuild_period_ts`). In EMA's files this happens only in the Part-1 stack file, whose
+3-30 June rows are labelled 8 hours late (EMA: shift them back by eight hours); the rebuild
+equals that shift on every row. Stack duplicates are dropped only after the fix, and the
+(ts, facility, product, band) key must then be unique. The clearing and pre-dispatch loaders
+apply the same rebuild and warn with the number of rows fixed (none in EMA's files).
+
+Stack publication: the loaders keep ``assumed_publication_time_sgt`` as ``pub`` (it is
+ts + 28 d 8 h in every EMA row), but EMA's notice says to disregard it; the
+:class:`bessbid.infoset.InfoSet` makes a row usable at corrected ts + exactly 28 days
+(``Config.stack_pub_rule = "ts_plus_28d"``).
 """
 
 from __future__ import annotations
@@ -46,6 +55,7 @@ __all__ = [
     "load_predispatch",
     "load_stacks",
     "load_all",
+    "rebuild_period_ts",
     "rebuild_stack_ts",
     "copied_dates",
     "stack_report",
@@ -381,11 +391,10 @@ def _build_clearing(paths: Sequence[Path]) -> pd.DataFrame:
     _int_col(df, "period", src, 1, 48)
     opt = [c for c in CLEARING_OPTIONAL if c in df.columns]
     _numeric(df, CLEARING_NUMERIC + opt, src)
+    ts = _fix_period_ts(ts, df["period"].to_numpy(), src)
     out = pd.DataFrame({"ts": ts, "period": df["period"].to_numpy()})
     for c in CLEARING_NUMERIC + opt:
         out[c] = df[c].to_numpy()
-    if (out["period"].to_numpy() != _period_of(ts)).any():
-        raise SchemaError(f"{src}: 'period' disagrees with period_sgt")
     out = out.drop_duplicates()
     if out["ts"].duplicated().any():
         raise SchemaError(f"{src}: conflicting rows for {out['ts'][out['ts'].duplicated()].head(3).tolist()}")
@@ -421,11 +430,10 @@ def _build_predispatch(paths: Sequence[Path], kind: str) -> pd.DataFrame:
     _int_col(df, "period", src, 1, 48)
     acts = [c for c in PD_ACTUALS if c in df.columns]
     _numeric(df, PD_NUMERIC + acts, src)
+    ts = _fix_period_ts(ts, df["period"].to_numpy(), src)
     out = pd.DataFrame({"ts": ts, "period": df["period"].to_numpy(), "issue_time": issue})
     for c in PD_NUMERIC + acts:
         out[c] = df[c].to_numpy()
-    if (out["period"].to_numpy() != _period_of(ts)).any():
-        raise SchemaError(f"{src}: 'period' disagrees with period_sgt")
     if (out["issue_time"] > out["ts"]).any():
         raise SchemaError(f"{src}: forecasts issued after their trading period starts")
     implied = out["ts"] - pd.to_timedelta(out["lead_hours"], unit="h")
@@ -473,11 +481,15 @@ STACK_REQUIRED = [
 STACK_KEY = ["ts", "facility_id", "product", "band"]
 
 
-def rebuild_stack_ts(label: np.ndarray, period: np.ndarray) -> np.ndarray:
-    """True period start from the label's trading date and the ``period`` column.
+def rebuild_period_ts(label: np.ndarray, period: np.ndarray, what: str = "period_sgt") -> np.ndarray:
+    """True period start from the label's trading date and the ``period`` number.
 
+    EMA's notice of 4 Dec 2026: the period number is the reference (Period 1 = 00:00 SGT).
     ``date(label) + (period-1)*30min`` is shifted by whole days so that it lies within 12 h
-    of the label (a label 8 h late, e.g. 'Jul 1 00:00' for period 33, maps to Jun 30 16:00).
+    of the label (a label 8 h late, e.g. 'Jul 1 00:00' for period 33, maps to Jun 30 16:00,
+    which is EMA's "shift back by eight hours"). Rows whose label already agrees with the
+    period are returned unchanged. A label exactly 12 h from its period cannot be placed
+    and raises :class:`SchemaError`.
     """
     lab = _to_ns(label)
     day = lab.astype("datetime64[D]").astype("datetime64[ns]")
@@ -485,9 +497,29 @@ def rebuild_stack_ts(label: np.ndarray, period: np.ndarray) -> np.ndarray:
     delta = (lab - cand).astype("timedelta64[m]").astype("int64")  # minutes, label - cand
     half = 12 * 60
     if (np.abs(delta) == half).any():
-        raise SchemaError("stacks: period_sgt is exactly 12 h from its period; cannot resolve the day")
+        raise SchemaError(f"{what} is exactly 12 h from its period; cannot resolve the day")
     shift_days = np.where(delta > half, 1, np.where(delta < -half, -1, 0))
     return cand + shift_days * np.timedelta64(1, "D")
+
+
+def rebuild_stack_ts(label: np.ndarray, period: np.ndarray) -> np.ndarray:
+    """:func:`rebuild_period_ts` for the offer stacks (kept for existing callers)."""
+    return rebuild_period_ts(label, period, "stacks: period_sgt")
+
+
+def _fix_period_ts(ts: np.ndarray, period: np.ndarray, src: str) -> np.ndarray:
+    """Rebuild ``ts`` from the period number where they disagree, with a warning that
+    counts the rows (EMA notice of 4 Dec 2026: period numbers are the reference)."""
+    bad = _period_of(ts) != np.asarray(period)
+    if not bad.any():
+        return ts
+    fixed = rebuild_period_ts(ts, period, f"{src}.period_sgt")
+    t = pd.DatetimeIndex(ts[bad])
+    warnings.warn(
+        f"{src}: {int(bad.sum())} rows whose period_sgt disagrees with 'period' "
+        f"(labels {t.min()} .. {t.max()}); timestamps rebuilt from the period number"
+    )
+    return fixed
 
 
 def _build_stacks(paths: Sequence[Path]) -> pd.DataFrame:

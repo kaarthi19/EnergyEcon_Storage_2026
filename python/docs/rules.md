@@ -23,7 +23,7 @@ every read:
 | Data | Usable for a period starting at T when | Accessors |
 |---|---|---|
 | Pre-dispatch | `issue_time <= T - 65 min`. Strict default: only T's own rows, lead 2 h, else lead 3 h | `predispatch_for(T)`, `predispatch_for_many(Ts)`, `predispatch_known_at(t)` |
-| Offer stacks | `assumed_publication_time_sgt <= T - 65 min` (= ts + 28 d 8 h, so a stack is usable at least 28 d 9 h 05 min after its period, and at the same time of day only from 29 days back) | `stacks_for(T)`, `stacks_known_at(t)` |
+| Offer stacks | `ts + 28 d <= T - 65 min`, with `ts` the corrected trading-period time (EMA's notice of 4 Dec 2026; `assumed_publication_time_sgt` is ignored). The newest usable stack is T - 28 d - 90 min; the same time of day is usable only from 29 days back (T - 28 d itself is published at T, after the gate). The day-ahead plan for day D, made at 00:00 of D-1, sees stacks up to D-29 00:00: the same time of day from D-30 (from D-29 for 00:00) | `stacks_for(T)`, `stacks_known_at(t)` |
 | Training clearing | the period ended before the decision time: `ts + 30 min < T - 65 min` | `clearing_for(T)`, `clearing_known_at(t)` |
 
 Compute every per-period feature with that period's own cutoff (`infoset.cutoff(T)`), never
@@ -34,15 +34,26 @@ backcasts read each input at the backcast day's own decision time. `predispatch_
 ended before `t`. `infoset.assert_no_leak()` and `infoset.audit_frame()` provide the proof for the
 manifest.
 
-**Data fixes (`io.py`).**
-- In the first 28 days of the Part-1 stack file, `period_sgt` is 8 h later than the trading
-  period named in the `period` column. The true time is rebuilt from the trading date and
-  `period`.
+**Data fixes (`io.py`).** EMA's notice of 4 Dec 2026: the trading period number is the
+reference (Period 1 = 00:00 SGT, Period 2 = 00:30, ...) wherever a timestamp disagrees with
+it.
+- In the 3-30 June rows of the Part-1 stack file (the first 344,064 rows), `period_sgt` is
+  8 h later than the trading period named in the `period` column. The true time is rebuilt
+  from the trading date and `period` (`io.rebuild_period_ts`), which equals EMA's "shift
+  back by eight hours" on every row and resolves the overlapping Jul 1 00:00-07:30 labels.
+  No other row of any provided file (training clearing, both pre-dispatch files, Part-2 and
+  test stacks) disagrees with its period number; the clearing and pre-dispatch loaders
+  would apply the same rebuild and warn with the number of rows fixed.
+- Stack publication: `assumed_publication_time_sgt` (ts + 28 d 8 h in every row) is
+  disregarded; a row is published at its corrected ts + exactly 28 days
+  (`Config.stack_pub_rule = "ts_plus_28d"`). `"column"` keeps the pre-notice, 8 h more
+  conservative reading.
 - Duplicates are dropped only after that fix, and the key (ts, facility, product, band) must
   then be unique.
 - Timestamps in mixed formats (`T` or space, with an offset) are parsed to naive SGT.
 - `io.copied_dates()` flags stack dates that are an exact copy of the data 28 days later
-  (June == July). Exclude those dates from fits (`Config.stack_fit_start`).
+  (June 3-30 == July 1-28, after the time fix). Exclude those dates from fits
+  (`Config.stack_fit_start`).
 
 ## What `generate` does
 

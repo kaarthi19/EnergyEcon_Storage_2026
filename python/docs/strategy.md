@@ -100,6 +100,15 @@ shifted by one day is flagged on both counts (tested).
   ends exactly at Oct 31 00:00, is not used).
 - Day D's plan is decided at 00:00 of D-1, using day-ahead forecasts.
 - The guard for period T uses T's own lead-2 h vintage at T - 65 min.
+- Offer stacks: EMA's notice of 4 Dec 2026 fixes a stack row's publication at its
+  (corrected) trading-period time + exactly 28 days, so a row is usable for period T iff
+  ts + 28 d <= T - 65 min (`stack_pub_rule = "ts_plus_28d"`). At a period's gate the
+  newest usable stack is T - 28 d - 90 min and the same time of day is 29 days old; the
+  day-ahead plan for day D (made at 00:00 of D-1) sees stacks up to D-29 00:00, so the same
+  time of day is 30 days old (29 for 00:00). The fit at Oct 31 00:00 sees stacks up to
+  Oct 3 00:00; the test stack file (Oct 4 onwards) is published from Nov 1 00:00. Before the
+  notice we used the file's `assumed_publication_time_sgt` (ts + 28 d 8 h), 8 h more
+  conservative (`stack_pub_rule = "column"`).
 - Earlier periods' bids always clear and are our own decisions, so the SOC at T is known
   at every earlier decision time.
 

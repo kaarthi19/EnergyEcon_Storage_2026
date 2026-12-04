@@ -144,11 +144,16 @@ def test_load_clearing_and_predispatch(ds_root):
 
 
 def test_clearing_schema_errors(tmp_path):
-    df = clearing_frame(n=4)
-    df.loc[1, "period"] = 7
     p = tmp_path / "training_market_clearing_prices.csv"
+    df = clearing_frame(n=4)
+    df.loc[1, "period"] = 26  # label 00:30 is exactly 12 h from period 26: day unknown
     df.to_csv(p, index=False)
-    with pytest.raises(io.SchemaError, match="period"):
+    with pytest.raises(io.SchemaError, match="12 h"):
+        io.load_clearing([p])
+    df = clearing_frame(n=4)
+    df.loc[1, "period"] = 1  # rebuilt to 00:00, which conflicts with row 0
+    df.to_csv(p, index=False)
+    with pytest.warns(UserWarning, match="1 rows"), pytest.raises(io.SchemaError, match="conflicting"):
         io.load_clearing([p])
     df = clearing_frame(n=4).drop(columns=["net_demand_mw"])
     df.to_csv(p, index=False)
@@ -159,6 +164,42 @@ def test_clearing_schema_errors(tmp_path):
     df.to_csv(p, index=False)
     with pytest.raises(io.SchemaError, match="grid"):
         io.load_clearing([p])
+
+
+def test_rebuild_period_ts_follows_the_period_number():
+    """EMA's notice of 4 Dec 2026: the period number is the reference (Period 1 = 00:00)."""
+    lab = io.parse_sgt(["2026-07-01 08:00:00+08:00", "2026-07-01 23:30:00+08:00", "2026-07-02 01:00:00+08:00",
+                        "2026-07-01 12:00:00+08:00", "2026-07-01 05:00:00+08:00"])
+    per = np.array([1, 2, 47, 25, 11])
+    out = io.rebuild_period_ts(lab, per)
+    exp = pd.to_datetime(["2026-07-01 00:00", "2026-07-02 00:30", "2026-07-01 23:00",
+                          "2026-07-01 12:00", "2026-07-01 05:00"]).to_numpy()
+    assert (out == exp).all()
+    assert (io.rebuild_stack_ts(lab, per) == exp).all()
+    with pytest.raises(io.SchemaError, match="12 h"):
+        io.rebuild_period_ts(lab[:1], np.array([41]))  # 08:00 vs 20:00
+
+
+def test_clearing_and_predispatch_fix_period_ts(tmp_path):
+    """A clearing or pre-dispatch label that disagrees with its period is rebuilt from the
+    period number (8 h late, as EMA's June stacks), with a warning that counts the rows."""
+    df = clearing_frame(n=6)
+    true = pd.to_datetime(df["period_sgt"].str[:19])
+    df.loc[2:3, "period_sgt"] = [(t + pd.Timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M:%S+08:00") for t in true[2:4]]
+    p = tmp_path / "training_market_clearing_prices.csv"
+    df.to_csv(p, index=False)
+    with pytest.warns(UserWarning, match=r"clearing: 2 rows .*period number"):
+        c = io.load_clearing([p])
+    assert list(c["ts"]) == list(true) and (c["energy_price_sgd_mwh"].to_numpy() == 200 + np.arange(6)).all()
+
+    df = predispatch_frame(n=3, leads=(2.0,))
+    df.loc[1, "period_sgt"] = "2026-07-01T08:30:00+08:00"  # period 2 = 00:30, issued Jun 30 22:30
+    p = tmp_path / "training_pre_dispatch_forecasts.csv"
+    df.to_csv(p, index=False)
+    with pytest.warns(UserWarning, match=r"predispatch_train: 1 rows"):
+        q = io.load_predispatch([p])
+    assert list(q["ts"]) == list(pd.date_range("2026-07-01 00:00", periods=3, freq="30min"))
+    assert ((q["ts"] - q["issue_time"]) == pd.Timedelta(hours=2)).all()
 
 
 def test_predispatch_issue_mismatch_warns(tmp_path):
@@ -201,6 +242,19 @@ def test_copied_dates(tmp_path):
         rows += stack_rows(t)
     p = write_stack_csv(tmp_path / "x_offer_stacks.csv", rows)
     s = io.load_stacks([p])
+    assert io.copied_dates(s) == [pd.Timestamp("2026-06-03")]
+    # with EMA's +8 h labels on the June rows the copy is still found after the ts fix
+    rows = []
+    for t in pd.date_range("2026-06-03 00:00", "2026-06-03 23:30", freq="30min"):
+        r = stack_rows(t, pd.Timedelta(hours=8))
+        for x in r:
+            x["offer_price_sgd_per_mwh_equiv"] -= 3 - 1  # = the Jul 1 content
+        rows += r
+    for t in pd.date_range("2026-07-01 00:00", "2026-07-01 23:30", freq="30min"):
+        rows += stack_rows(t)
+    p = write_stack_csv(tmp_path / "y_offer_stacks.csv", rows)
+    s = io.load_stacks([p])
+    assert int(s["shifted"].sum()) == len(rows) // 2 and s["ts"].min() == pd.Timestamp("2026-06-03 00:00")
     assert io.copied_dates(s) == [pd.Timestamp("2026-06-03")]
 
 

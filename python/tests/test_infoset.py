@@ -5,7 +5,7 @@ import pytest
 from bessbid import io
 from bessbid.config import Config
 from bessbid.infoset import AuditEntry, InfoSet, LeakError
-from synth import write_dataset
+from synth import stack_rows, write_dataset, write_stack_csv
 
 
 @pytest.fixture
@@ -72,11 +72,13 @@ def test_predispatch_known_at_masks_actuals(info):
 
 
 def test_stacks_known_at(info):
-    t = T("2026-07-29 20:00")  # pub = ts + 28d 8h -> stacks up to Jul 1 12:00
+    t = T("2026-07-29 12:00")  # default rule: published at ts + 28 d -> stacks up to Jul 1 12:00
     s = info.stacks_known_at(t)
-    assert (s["pub"] <= t).all() and s["ts"].max() == T("2026-07-01 12:00")
-    s2 = info.stacks_for(T("2026-07-29 21:05"))
+    assert (s["ts"] + pd.Timedelta(days=28) <= t).all() and s["ts"].max() == T("2026-07-01 12:00")
+    assert (s["avail_time"] == s["ts"] + pd.Timedelta(days=28)).all()
+    s2 = info.stacks_for(T("2026-07-29 13:05"))  # cut 12:00
     assert s2["ts"].max() == T("2026-07-01 12:00")
+    assert info.stacks_for(T("2026-07-29 13:00"))["ts"].max() == T("2026-07-01 11:30")
     assert info.latest_stack_ts_known_at(t) == T("2026-07-01 12:00")
     assert len(info.stacks_known_at(T("2026-01-01"))) == 0
     assert info.latest_stack_ts_known_at(T("2026-01-01")) is None
@@ -89,9 +91,48 @@ def test_stack_pub_rules(tmp_path):
     a = InfoSet(Config(stack_pub_rule="column"), stacks=ds.stacks).stacks_known_at(t)
     b = InfoSet(Config(stack_pub_rule="ts_plus_28d"), stacks=ds.stacks).stacks_known_at(t)
     c = InfoSet(Config(stack_pub_rule="latest"), stacks=ds.stacks).stacks_known_at(t)
+    d = InfoSet(Config(), stacks=ds.stacks).stacks_known_at(t)
     assert a["ts"].max() == T("2026-06-30 20:00")
     assert b["ts"].max() == T("2026-07-01 04:00")
     assert len(c) == len(a)
+    assert len(d) == len(b)  # the default is EMA's ts + 28 d rule
+
+
+def test_stack_publication_ema_examples(tmp_path):
+    """EMA's notice of 4 Dec 2026: publication = corrected trading-period time + exactly
+    28 days, the assumed_publication_time_sgt column ignored; the 65-min gate still applies.
+    Examples: 3 Jun 2026 00:00 -> 1 Jul 2026 00:00; 3 Jun 00:30 -> 1 Jul 00:30;
+    4 Oct 2026 00:00 -> 1 Nov 2026 00:00. The Part-1 June rows are labelled 8 h late in
+    EMA's file (period 1 of Jun 3 as '2026-06-03 08:00'), as here."""
+    p1 = write_stack_csv(tmp_path / "(Part 1) training_offer_stacks_with_delay.csv",
+                         stack_rows(T("2026-06-03 00:00"), pd.Timedelta(hours=8))
+                         + stack_rows(T("2026-06-03 00:30"), pd.Timedelta(hours=8)))
+    p2 = write_stack_csv(tmp_path / "testing_delayed_offer_stacks.csv", stack_rows(T("2026-10-04 00:00"), sep="T"))
+    s = io.load_stacks([p1, p2])
+    assert sorted(s["ts"].unique()) == [T("2026-06-03 00:00"), T("2026-06-03 00:30"), T("2026-10-04 00:00")]
+    assert s.loc[s["ts"] == T("2026-06-03 00:00"), "ts_label"].eq(T("2026-06-03 08:00")).all()
+    info = InfoSet(Config(), stacks=s)
+    pub = info._stk.groupby("ts")["avail_time"].agg(["min", "max"])
+    assert (pub["min"] == pub["max"]).all()
+    assert dict(pub["min"]) == {T("2026-06-03 00:00"): T("2026-07-01 00:00"),
+                                T("2026-06-03 00:30"): T("2026-07-01 00:30"),
+                                T("2026-10-04 00:00"): T("2026-11-01 00:00")}
+    # usable at exactly the publication time, not a minute before
+    for ts, at in pub["min"].items():
+        assert ts in set(info.stacks_known_at(at)["ts"])
+        assert ts not in set(info.stacks_known_at(at - pd.Timedelta(minutes=1))["ts"])
+    # with the 65-min gate: usable for the period starting at T iff ts + 28 d <= T - 65 min,
+    # i.e. first for the trading period 28 d 1 h 30 min after its own
+    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-07-01 01:00"))) is None
+    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-07-01 01:30"))) == T("2026-06-03 00:00")
+    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-07-01 02:00"))) == T("2026-06-03 00:30")
+    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-11-01 01:00"))) == T("2026-06-03 00:30")
+    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-11-01 01:30"))) == T("2026-10-04 00:00")
+    # the pre-notice reading (the column, ts + 28 d 8 h) is 8 h later
+    col = InfoSet(Config(stack_pub_rule="column"), stacks=s)
+    assert col.latest_stack_ts_known_at(info.cutoff(T("2026-07-01 09:00"))) is None
+    assert col.latest_stack_ts_known_at(info.cutoff(T("2026-07-01 09:30"))) == T("2026-06-03 00:00")
+    assert col.latest_stack_ts_known_at(info.cutoff(T("2026-11-01 09:30"))) == T("2026-10-04 00:00")
 
 
 def test_clearing_known_at(info):

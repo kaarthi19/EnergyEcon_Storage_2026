@@ -2,8 +2,8 @@
 
 All parameters live in one frozen dataclass, :class:`Config`. Defaults follow the EMA
 hackathon specification (100 MW / 100 MWh, SOC 5-95 %, 85 % round trip, initial SOC 50 %,
-30-minute periods) and the Phase A findings (strict capacity rule, 65-minute gate closure,
-per-row stack publication times).
+30-minute periods), the Phase A findings (strict capacity rule, 65-minute gate closure) and
+EMA's notice of 4 Dec 2026 (an offer-stack row is published at its trading period + 28 days).
 
 Overrides come from an optional TOML or JSON file (``config/default.toml`` lists every key
 with its default). The file may be flat (``soc_margin_mwh = 3.0``) or grouped in tables
@@ -47,11 +47,15 @@ STRATEGY_TABLE = "strategy"
 #: charge MW + Regulation MW <= power_mw (Primary/Contingency may sit on top of charging).
 CAPACITY_RULES = ("strict", "max_side", "physical")
 
-#: When does an offer-stack row become usable?
-#: ``column``: the file's assumed_publication_time_sgt (= ts + 28 d 8 h), the default.
-#: ``ts_plus_28d``: ts + 28 days, as the template's example text says (laxer by 8 h).
+#: When does an offer-stack row become usable? (It is usable for the period starting at T
+#: iff that time <= T - gate_closure_min.)
+#: ``ts_plus_28d`` (default): the corrected trading-period time + exactly 28 days, the
+#: assumed_publication_time_sgt column ignored (EMA's notice of 4 Dec 2026, e.g.
+#: 3 Jun 2026 00:00 -> 1 Jul 2026 00:00, 4 Oct 2026 00:00 -> 1 Nov 2026 00:00).
+#: ``column``: the file's assumed_publication_time_sgt (= ts + 28 d 8 h in every EMA row),
+#: the conservative reading used before that notice (8 h later than ``ts_plus_28d``).
 #: ``latest``: the later of the two (equal to ``column`` on the EMA files).
-STACK_PUB_RULES = ("column", "ts_plus_28d", "latest")
+STACK_PUB_RULES = ("ts_plus_28d", "column", "latest")
 
 
 def _default_conventions(rte: float = 0.85) -> tuple[tuple[float, float], ...]:
@@ -107,7 +111,8 @@ class Config:
 
     # ---- Information rules ---------------------------------------------------------------
     gate_closure_min: int = 65
-    stack_pub_rule: str = "column"
+    #: See :data:`STACK_PUB_RULES`; EMA's rule since 4 Dec 2026 is ``ts_plus_28d``.
+    stack_pub_rule: str = "ts_plus_28d"
     #: Strict reading: only period T's own pre-dispatch rows, with these leads (hours),
     #: preferred in this order.
     predispatch_leads: tuple[float, ...] = (2.0, 3.0)

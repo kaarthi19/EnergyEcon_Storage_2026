@@ -277,7 +277,9 @@ October and in November the guard never fired.
 Every input to (13) and (23) is read through `InfoSet` at its decision time. The
 corrections δ of (13b) are computed at the fit cut (before every decision time of the month)
 from clearing periods that ended before it, and recorded as `eventbias.fit`. Pre-dispatch
-rows must be issued by T − 65 min, offer-stack rows published by T − 65 min, and training
+rows must be issued by T − 65 min, offer-stack rows published by T − 65 min (published =
+corrected trading-period time + 28 days, EMA's notice of 4 Dec 2026; so a stack row is usable
+for T iff ts + 28 d ≤ T − 65 min), and training
 clearing rows must belong to periods that ended before the decision time. The planner audits
 the issue time of its own inputs (`planner.<kind>.inputs`). `generate` ends with
 `assert_no_leak()`.

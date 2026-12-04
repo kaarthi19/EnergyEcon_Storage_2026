@@ -5,8 +5,13 @@ EMA's rules (violations can disqualify):
 * pre-dispatch rows for a period starting at ``T`` may be used only if
   ``issue_time <= T - 65 min``. The strict reading (default) also limits them to period T's
   own rows: lead 2 h, else lead 3 h (lead 1 h and 0.5 h are issued after the gate);
-* an offer-stack row may be used only once published: ``pub <= T - 65 min``
-  (``pub`` = assumed_publication_time_sgt = ts + 28 d 8 h, so stacks lag >= 29 days);
+* an offer-stack row may be used only once published. EMA's notice of 4 Dec 2026 sets the
+  publication time to the (corrected) trading-period time ``ts`` + exactly 28 days and says
+  to disregard ``assumed_publication_time_sgt``, so a row is usable for the period starting
+  at T iff ``ts + 28 d <= T - 65 min`` (``Config.stack_pub_rule = "ts_plus_28d"``; the
+  newest usable row is T - 28 d - 90 min, and the same period of day is usable from
+  T - 29 d). ``"column"`` keeps the pre-notice reading ``pub <= T - 65 min`` with
+  ``pub`` = ts + 28 d 8 h;
 * a training clearing row (and a training actual) may be used only once its period has
   ended before the decision time (``ts + 30 min < decision time``, strict: a period that
   ends exactly at the decision time is not used).
@@ -31,7 +36,27 @@ import pandas as pd
 from .config import Config
 from .periods import PERIOD
 
-__all__ = ["InfoSet", "AuditEntry", "LeakError"]
+__all__ = ["InfoSet", "AuditEntry", "LeakError", "stack_avail_time", "STACK_PUB_LAG"]
+
+#: EMA's publication delay of the offer stacks (notice of 4 Dec 2026): ts + exactly 28 days.
+STACK_PUB_LAG = pd.Timedelta(days=28)
+
+
+def stack_avail_time(stacks: pd.DataFrame, rule: str) -> np.ndarray:
+    """Time from which each offer-stack row may be used, under ``Config.stack_pub_rule``.
+
+    ``"ts_plus_28d"``: ``ts`` (the corrected trading-period start) + 28 days;
+    ``"column"``: the file's ``assumed_publication_time_sgt`` (``pub``);
+    ``"latest"``: the later of the two."""
+    alt = (stacks["ts"] + STACK_PUB_LAG).to_numpy(dtype="datetime64[ns]")
+    if rule == "ts_plus_28d":
+        return alt
+    pub = stacks["pub"].to_numpy(dtype="datetime64[ns]")
+    if rule == "column":
+        return pub
+    if rule == "latest":
+        return np.maximum(pub, alt)
+    raise ValueError(f"unknown stack_pub_rule {rule!r}")
 
 
 class LeakError(AssertionError):
@@ -128,14 +153,7 @@ class InfoSet:
         return cls(cfg, ds.clearing, ds.predispatch_train, ds.predispatch_test, ds.stacks)
 
     def _stack_avail(self, stacks: pd.DataFrame) -> np.ndarray:
-        rule = self.cfg.stack_pub_rule
-        pub = stacks["pub"].to_numpy(dtype="datetime64[ns]")
-        alt = (stacks["ts"] + pd.Timedelta(days=28)).to_numpy(dtype="datetime64[ns]")
-        if rule == "column":
-            return pub
-        if rule == "ts_plus_28d":
-            return alt
-        return np.maximum(pub, alt)
+        return stack_avail_time(stacks, self.cfg.stack_pub_rule)
 
     # ---- audit -------------------------------------------------------------------------
     def _record(self, accessor: str, t: pd.Timestamp, max_used, n: int, for_period=None) -> None:

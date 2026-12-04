@@ -9,10 +9,30 @@ import pandas as pd
 PERIOD = pd.Timedelta(minutes=30)
 
 
-def perturb_stacks(stacks: pd.DataFrame, t, legal: bool = False) -> pd.DataFrame:
-    """Rows published after t (or, with ``legal``, at/before t) get different numbers."""
+def stack_published(stacks: pd.DataFrame, rule: str | None = None) -> pd.Series:
+    """Publication time of each stack row, written out independently of the package:
+    EMA's rule (notice of 4 Dec 2026) is the corrected ts + exactly 28 days; ``"column"`` is
+    the file's assumed_publication_time_sgt; ``"latest"`` the later of the two. ``rule``
+    defaults to the package default (``Config().stack_pub_rule``)."""
+    if rule is None:
+        from bessbid.config import Config
+
+        rule = Config().stack_pub_rule
+    plus28 = stacks["ts"] + pd.Timedelta(days=28)
+    if rule == "ts_plus_28d":
+        return plus28
+    if rule == "column":
+        return stacks["pub"]
+    assert rule == "latest", rule
+    return np.maximum(stacks["pub"], plus28)
+
+
+def perturb_stacks(stacks: pd.DataFrame, t, legal: bool = False, rule: str | None = None) -> pd.DataFrame:
+    """Rows published after t (or, with ``legal``, at/before t) get different numbers;
+    publication under ``rule`` (default: the package default, ts + 28 days)."""
     s = stacks.copy()
-    m = (s["pub"] <= t) if legal else (s["pub"] > t)
+    pub = stack_published(s, rule)
+    m = (pub <= t) if legal else (pub > t)
     m = m.to_numpy()
     s.loc[m, "price"] = s.loc[m, "price"] * 1.37 + 5.0
     s.loc[m, "offered_mw"] = s.loc[m, "offered_mw"] * 0.61

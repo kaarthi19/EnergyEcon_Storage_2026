@@ -55,7 +55,14 @@ def test_stacks(ds):
     assert rep["rows"] == 1_880_064 and rep["periods"] == 7344 and rep["gaps"] == 0
     assert rep["first"] == "2026-06-03 00:00:00" and rep["last"] == "2026-11-02 23:30:00"
     assert rep["shifted_rows"] == 344_064 and rep["shift_hours"] == [8.0]
-    assert rep["pub_lags"] == {"28 days 08:00:00": 1_880_064}
+    assert rep["pub_lags"] == {"28 days 08:00:00": 1_880_064}  # the column EMA says to disregard
+    # EMA's notice of 4 Dec 2026: period numbers are the reference. The rebuild equals
+    # "shift the 3-30 June Part-1 rows back by eight hours" on every row.
+    sh = s[s["shifted"]]
+    assert ((sh["ts_label"] - sh["ts"]) == pd.Timedelta(hours=8)).all()
+    assert sh["ts"].min() == T("2026-06-03 00:00") and sh["ts"].max() == T("2026-06-30 23:30")
+    assert sh["src"].astype(str).str.startswith("(Part 1)").all()
+    assert (s.loc[~s["shifted"], "ts_label"] == s.loc[~s["shifted"], "ts"]).all()
     assert not s.duplicated(io.STACK_KEY).any()
     cd = io.copied_dates(s)
     assert cd == list(pd.date_range("2026-06-03", "2026-06-30", freq="D"))
@@ -77,11 +84,17 @@ def test_shift_fix_keeps_the_right_copy(ds):
 
 def test_november_information_cut(info):
     nov1 = T("2026-11-01 00:00")
-    assert info.latest_stack_ts_known_at(info.cutoff(nov1)) == T("2026-10-03 14:30")
-    # the test stack file becomes usable from Nov 1 09:30
-    assert "testing" not in " ".join(map(str, info.stacks_for(T("2026-11-01 09:00"))["src"].unique()))
-    assert "testing" in " ".join(map(str, info.stacks_for(T("2026-11-01 09:30"))["src"].unique()))
-    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-11-30 23:30"))) == T("2026-11-02 14:00")
+    # a stack row is usable for period T iff ts + 28 d <= T - 65 min (EMA, 4 Dec 2026)
+    assert info.latest_stack_ts_known_at(info.cutoff(nov1)) == T("2026-10-03 22:30")
+    # the day-ahead plan for Nov 1, decided at Oct 31 00:00, sees stacks up to Oct 3 00:00
+    assert info.latest_stack_ts_known_at(T("2026-10-31 00:00")) == T("2026-10-03 00:00")
+    # the test stack file (from Oct 4 00:00, published Nov 1 00:00) is usable from Nov 1 01:30
+    assert "testing" not in " ".join(map(str, info.stacks_for(T("2026-11-01 01:00"))["src"].unique()))
+    assert "testing" in " ".join(map(str, info.stacks_for(T("2026-11-01 01:30"))["src"].unique()))
+    assert info.latest_stack_ts_known_at(info.cutoff(T("2026-11-30 23:30"))) == T("2026-11-02 22:00")
+    # the pre-notice reading (assumed_publication_time_sgt = ts + 28 d 8 h) is 8 h later
+    col = InfoSet(Config(stack_pub_rule="column"), stacks=info._stk.drop(columns="avail_time"))
+    assert col.latest_stack_ts_known_at(col.cutoff(nov1)) == T("2026-10-03 14:30")
     cl = info.clearing_for(nov1)
     assert cl["ts"].max() == T("2026-10-31 22:00") and len(cl) == 5904 - 3
     Ts = pd.date_range("2026-11-01 00:00", "2026-11-30 23:30", freq="30min")
@@ -97,7 +110,8 @@ def test_random_cutoffs(info):
     for _ in range(40):
         Tp = T("2026-07-01") + pd.Timedelta(minutes=30 * int(rng.integers(0, 153 * 48)))
         cut = info.cutoff(Tp)
-        assert (info.stacks_for(Tp)["pub"] <= cut).all()
+        st = info.stacks_for(Tp)
+        assert (st["ts"] + pd.Timedelta(days=28) <= cut).all() and (st["avail_time"] <= cut).all()
         k = info.predispatch_known_at(cut)
         assert (k["issue_time"] <= cut).all()
         r = info.predispatch_for(Tp)

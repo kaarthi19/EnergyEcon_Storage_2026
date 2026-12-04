@@ -45,9 +45,13 @@ strict_ascending = true          # prices strictly increase within a row
 
 [information]
 gate_closure_min = 65            # data for a period starting at T must be available by T - 65 min
-# When an offer-stack row becomes usable: "column" (assumed_publication_time_sgt),
-# "ts_plus_28d" (period time + 28 days) or "latest" (the later of the two).
-stack_pub_rule = "column"
+# When an offer-stack row is published. A row is usable for the period starting at T iff
+# its publication time <= T - gate_closure_min.
+# "ts_plus_28d": corrected trading-period time + exactly 28 days, the file's
+#   assumed_publication_time_sgt ignored (EMA's notice of 4 Dec 2026);
+# "column": assumed_publication_time_sgt (= ts + 28 d 8 h), the conservative reading used
+#   before that notice; "latest": the later of the two (= "column" on EMA's files).
+stack_pub_rule = "ts_plus_28d"
 predispatch_leads = [2.0, 3.0]   # leads (h) of period T's own pre-dispatch rows, in order of preference
 strict_predispatch = true        # use only T's own rows (strict reading of the rules)
 stack_fit_start = "2026-07-01"   # stack rows before this date (a copy of July) are not fitted
