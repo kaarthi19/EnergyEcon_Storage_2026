@@ -23,6 +23,16 @@ publication rule of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`; under the earl
 The gains, compliance figures and baseline numbers below were measured under that earlier
 reading and have not been re-run; the fingerprints were regenerated under the new rule.
 
+**EMA's FAQ of 4 Dec 2026 answers several of these questions** (capacity: the signed sum
+of scheduled Energy and reserves, Q11/Q12; SOC: the engine limits the scheduled MW by the
+available SOC instead of penalising, Q8/Q9; efficiency: sqrt split, Q7; prices: [0, 4500],
+Q14; ties: a band at exactly the price does not clear, Q16). Under a replica of those rules
+(`--engine faq`) S3, S4 and S2 lose as much as the default (Aug-Oct, maker, per 30 days:
+934.5k, 889.9k and 1,034.0k against 926.0k for the default and 1,230.1k for Regulation
+only), and S7 keeps 1,215.5k; a plan that keeps the SOC at or above 60 MWh makes 1,527.5k.
+See `docs/market_model.md` ("EMA's FAQ engine") and `docs/strategy.md`. The table below
+predates the FAQ.
+
 **How the numbers were made.** Each config was run through the Aug-Oct walk-forward exactly
 like the default (`python -m bessbid evaluate --no-pf --config <file>`, with
 `--soc-policy clip|reject` where the scenario says EMA clips or rejects). Gains are per 30
