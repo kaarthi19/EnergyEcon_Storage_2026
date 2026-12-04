@@ -189,9 +189,10 @@ def cmd_matrix(a) -> int:
         for x in HOLD_TARGETS:
             tables[f"hold{x}"] = {m: hold_table(m, x, cfg) for m in a.month}
             tables[f"hold{x}_c"] = {m: hold_table(m, x, cfg, contingency=True) for m in a.month}
-        for name in list(tables):
-            if name in ("default", "band60"):
-                tables[f"{name}_r100c"] = {m: r100c_table(t, cfg) for m, t in tables[name].items()}
+    for name in list(tables):
+        if name == "default" or name.startswith("band"):
+            tables[f"{name}_r100c"] = {m: r100c_table(t, cfg) for m, t in tables[name].items()}
+    if not a.no_probes:
         if not a.no_pf:
             pf_path = out / "plans_pf"
             pf_path.mkdir(parents=True, exist_ok=True)
@@ -289,6 +290,11 @@ def cmd_november(a) -> int:
               "reg100": {a.month: to_table([regulation_only(s.date, s.period, cfg) for s in month_slots(a.month)])}}
     for x in HOLD_TARGETS:
         tables[f"hold{x}"] = {a.month: hold_table(a.month, x, cfg)}
+    for spec in a.tables or ():  # name=path.parquet (a planned bid table of the month)
+        name, path = spec.split("=", 1)
+        tables[name] = {a.month: pd.read_parquet(path)}
+        if name.startswith("band"):
+            tables[f"{name}_r100c"] = {a.month: r100c_table(tables[name][a.month], cfg)}
     res = compare_engines(tables, md, cfg, variants(cfg), modes=tuple(a.mode), months=[a.month], baseline="reg100")
     res.to_csv(out / a.csv, index=False)
     allr = res[res["month"] == "ALL"]
@@ -328,6 +334,7 @@ def main(argv=None) -> int:
             p.add_argument("--month", default="2026-11")
             p.add_argument("--mode", nargs="+", default=["maker", "taker"])
             p.add_argument("--csv", default="faq_november.csv")
+            p.add_argument("--tables", nargs="*", default=None, help="extra bid tables as name=path.parquet")
     a = ap.parse_args(argv)
     return int(a.func(a) or 0)
 

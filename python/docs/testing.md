@@ -2,7 +2,7 @@
 
 ```bash
 cd python
-env -u BESSBID_DATA_DIR python -m pytest   # synthetic markets only: 243 passed, 25 skipped (about 10 min)
+env -u BESSBID_DATA_DIR python -m pytest   # synthetic markets only: 260 passed, 25 skipped (about 10 min)
 BESSBID_DATA_DIR="/path/to/ema bidding comp" BESSBID_WORK_DIR=/path/to/work python -m pytest   # 268 passed (about 15-20 min)
 ```
 

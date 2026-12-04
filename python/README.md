@@ -20,6 +20,13 @@ information rules. In walk-forward tests on August-October it adds about +115k S
 expect about +100k. The full strategy description is in
 [`docs/strategy.md`](docs/strategy.md).
 
+**EMA's FAQ of 4 Dec 2026 changes this.** EMA's engine limits each period's scheduled
+discharge and reserves by the SOC at its start. Under a replica of that rule this strategy
+falls to about 926k S$ per 30 days (Aug-Oct, maker), below Regulation only (1,230k), while a
+plan that keeps the SOC at or above 60 MWh makes about 1,528k. The numbers and the redesign
+they call for are in [`docs/strategy.md`](docs/strategy.md) and
+[`docs/market_model.md`](docs/market_model.md).
+
 The code is released under the MIT licence and archived on Zenodo; see Citation below. No
 competition data, and nothing derived from it, is stored in this repository (hackathon
 clause 21).
@@ -36,7 +43,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt -r requirements-figures.txt
 
-# unit tests on small synthetic markets; no EMA data needed (243 passed, 25 skipped; about 10 minutes)
+# unit tests on small synthetic markets; no EMA data needed (260 passed, 25 skipped; about 10 minutes)
 # (env -u keeps the slower data tests off even if BESSBID_DATA_DIR is set in your shell)
 env -u BESSBID_DATA_DIR python -m pytest -q
 
@@ -106,13 +113,15 @@ pre-dispatch file is missing or incomplete. Details: [`docs/rules.md`](docs/rule
 python -m bessbid generate --data-dir D --work-dir W --out W/submission.xlsx \
     [--strategy full|regulation] [--plan-out FILE.csv] [--template FILE.xlsx] \
     [--month 2026-11] [--config FILE.toml] [--allow-incomplete-inputs]
-python -m bessbid validate W/submission.xlsx [--month 2026-11] [--config FILE.toml]
+python -m bessbid validate W/submission.xlsx [--month 2026-11] [--config FILE.toml] [--faq]
 python -m bessbid inspect --data-dir D --work-dir W        # find and load the data, print a summary
 python -m bessbid evaluate --data-dir D --work-dir W [--month 2026-08 ...] [--no-pf] [--config FILE.toml] \
-    [--soc-policy none|clip|reject]
+    [--soc-policy none|clip|reject] [--engine config|old|faq] [--soc-form F] [--soc-where W] [--soc-cut C]
 python -m bessbid backtest --data-dir D --work-dir W (--bids X.xlsx | --strategy NAME) \
     [--month 2026-10 ...] [--mode maker|taker|both] [--convention sqrt|charge|discharge|all] \
-    [--soc-policy none|clip|reject] [--tie strict|inclusive] [--config FILE.toml]
+    [--soc-policy none|clip|reject] [--tie strict|inclusive] [--config FILE.toml] \
+    [--engine config|old|faq] [--soc-form strict|no_eta|net] [--soc-where in_lp|post] \
+    [--soc-cut pro_rata|energy_first|as_first]
 python -m bessbid.forecast --data-dir D --work-dir W --month 2026-11   # a month of forecasts
 ```
 
@@ -121,6 +130,10 @@ python -m bessbid.forecast --data-dir D --work-dir W --month 2026-11   # a month
 - `--template` is required only if the data folder does not contain
   `BESS_Competition_Template.xlsx`.
 - `--allow-incomplete-inputs` is for diagnostics only, not for a submission.
+- `--engine faq` settles under EMA's FAQ rules of 4 Dec 2026 (signed capacity rows,
+  SOC-limited scheduling, strict ties; use `--convention sqrt`, FAQ Q7); `evaluate --engine
+  faq` reports both engines side by side. `validate --faq` adds the FAQ Q14 price bounds
+  [0, 4500]. See [`docs/market_model.md`](docs/market_model.md), "EMA's FAQ engine".
 
 Exit codes: 0 for success, 1 for a usage or input error, 2 if validation or the read-back
 fails.
@@ -151,6 +164,7 @@ python/
 ├── README.md                  this file
 ├── run_all.sh                 tests -> generate -> validate -> figures
 ├── scripts/scenario_matrix.sh every scenario config -> workbook (+ walk-forward) and fingerprints
+├── scripts/faq_engine_matrix.py strategies and probes under EMA's FAQ engine variants
 ├── requirements.txt           pinned runtime and test dependencies
 ├── requirements-figures.txt   pinned matplotlib (figures only)
 ├── pyproject.toml             package metadata (pip install .)
@@ -175,7 +189,7 @@ python/
 | `strategy.py` | the `Strategy` protocol, `register_strategy`, `get_strategy(name, options=...)`, `check_complete` |
 | `strategy_regulation.py` | `RegulationOnlyStrategy` (the fallback) |
 | `strategy_full.py` | `FullParams` (`from_mapping`), `plan_month(month, infoset, cfg, params) -> (bids, plan frame, info)`, `FullStrategy` (registered as `full`, the CLI default) |
-| `engine.py` | EMA-replica clearing LP: `ClearingEngine`, `clear`, `clear_period`, `price_taker_clear`, `replicate`; `StackArrays`, `PeriodStack`, `BessOffer`, `ClearResult` |
+| `engine.py` | EMA-replica clearing LP: `ClearingEngine`, `clear`, `clear_period`, `price_taker_clear`, `replicate`; `StackArrays`, `PeriodStack`, `BessOffer`, `ClearResult`; EMA's FAQ options: `faq_config`, `SocCaps`, `soc_caps`, `soc_cut` |
 | `planner.py` | `ValueModel` (forecast stack cleared with our own offer), `make_action_grid`, `action_values`, `dp_backward` / `dp_forward` / `dp_plan`, `dp_backward_ramp` / `dp_forward_ramp`, `soften_end_values` |
 | `soc.py` | SOC under every efficiency convention: `soc_paths`, `binding_soc`, `check_soc`, `y_bounds`, `y_terminal_min`, `SocIntervalTracker` (tested, not used by the shipped strategy); for the scenario configs `DeviationTracker` (extra bands around a planned path) and `regulation_cap` (Regulation sustainable from stored energy) |
 | `calendar.py` | `learn_calendar(infoset, cut) -> EventCalendar` (outage cycles, contingency and surge windows learned from data) |
@@ -186,7 +200,7 @@ python/
 | `_clearlp.py` | small reference clearing LP, cross-checked against `engine.py` in the tests |
 | `checks.py` | `calendar_consistency(fc, Ts)`: the learned event calendar against each period's legal pre-dispatch vintage (reported only) |
 | `backtest.py` | `simulate(bids, month, data, mode, convention, soc_policy, ...)`, `run_months`, `MarketData`, `soc_path` |
-| `evaluate.py` | `evaluate(ds, cfg, months, params, soc_policy=...)`: walk-forward pseudo-Novembers, against Regulation-only and `perfect_foresight_plan`; `single_miss_exposure` (SOC breaches if one energy band fails to clear) |
+| `evaluate.py` | `evaluate(ds, cfg, months, params, soc_policy=..., engine_cfg=...)`: walk-forward pseudo-Novembers, against Regulation-only and `perfect_foresight_plan`, optionally also under the FAQ engine; `compare_engines` (fixed bid tables under several engine variants); `single_miss_exposure` (SOC breaches if one energy band fails to clear) |
 | `runinfo.py` | `run_info`: git commit and dirty flag, Python, package and HiGHS versions, platform, runtime (the manifest's `run_info`) |
 | `cli.py` | `python -m bessbid generate \| validate \| inspect \| backtest \| evaluate` |
 
@@ -231,6 +245,8 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
   | `terminal_soc_frac` | 0.5 | minimum SOC at the end of the month, under every convention |
   | `bess_ramp_mw` | 42.0 | largest change of the energy schedule per period (0 = no limit) |
   | `gate_closure_min` | 65 | information cut: data for period T must be available by T - 65 min |
+  | `engine_capacity`, `engine_soc` | `"physical"`, `"none"` | evaluation engine only: `"faq_signed"` = discharge − charge + P + C + R <= 100, one direction (FAQ Q11/Q12); `"faq"` = scheduled MW limited by the SOC at the period start (FAQ Q8/Q9) |
+  | `engine_soc_form`, `engine_soc_where`, `engine_soc_cut`, `engine_tie` | `"strict"`, `"in_lp"`, `"pro_rata"`, `"lp"` | the FAQ engine's variants: cap form `strict` / `no_eta` / `net`, caps in the LP or cut afterwards (`post`, cut order), strict ties (FAQ Q16) |
   | `stack_pub_rule` | `"ts_plus_28d"` | an offer-stack row is published at its corrected period time + 28 days (EMA's notice of 4 Dec 2026), so it is usable for T iff ts + 28 d <= T - 65 min; `"column"` (the file's `assumed_publication_time_sgt`, 8 h later) is the pre-notice conservative reading |
   | `[strategy.full] charge_cap_mw`, `discharge_cap_mw`, `event_discharge_cap_mw` | 50, 50, 100 | size caps of the energy actions (MW) |
   | `[strategy.full] guard_margin_mw`, `guard_price` | 300, 400 | charging bans and the lead-2 h charge guard |

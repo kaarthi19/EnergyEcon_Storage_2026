@@ -420,6 +420,51 @@ stays in the code and in `config/default.toml`, tested: the corrected forecast i
 input for any future use that charges inside events or values event hours against ordinary
 ones (e.g. a stochastic programme over calendar scenarios).
 
+### Under EMA's FAQ engine (4 Dec 2026): this strategy needs a redesign
+
+EMA's FAQ says its engine limits the scheduled MW of each period by the SOC at its start
+(Q8/Q9): discharge + Primary + Contingency + Regulation may not exceed what the energy
+above 5 % can deliver for half an hour, (S − 5) × η_d / 0.5 with η_d = 0.922 (Q7). The
+replica now simulates this ([`market_model.md`](market_model.md), "EMA's FAQ engine";
+Eq. (24)-(30) in [`formulation.md`](formulation.md)). The strategy above was designed for
+an engine without that rule, and it loses heavily under it (Aug-Oct, maker, per 30 days,
+reference variant: strict cap in the clearing LP):
+
+| | Pre-FAQ engine | FAQ engine (strict, in_lp) | Range over the 8 SOC-cap variants |
+|---|---|---|---|
+| Regulation only (fallback) | 1,480,804 | 1,230,099 | 1,228,711 - 1,333,825 |
+| full strategy (this submission) | 1,595,718 | 925,972 | 915,584 - 1,254,559 |
+| probe: charge to 60 MWh in period 1, then Regulation 100 | 1,478,243 | 1,478,243 | all equal |
+| probe: full strategy planned in an SOC band [60, 93] | 1,527,543 | 1,527,543 | all equal |
+| probe: band [60, 93] + Contingency = charge MW on Regulation 100 | 1,536,233 | 1,543,974 | 1,543,016 - 1,547,564 |
+
+On November's lead-2 h forecast market the current workbook makes 770k under the reference
+FAQ engine against 1,000k for Regulation only and 1,244k for a band-[60, 93] plan of
+November. The full numbers, the other scenario configs and the probes are in
+[`market_model.md`](market_model.md).
+
+What a redesign should do (in order of value):
+
+1. **Keep the SOC at every period start at or above 59.2 MWh** (5 + 100 × 0.5 / 0.922), so
+   100 MW of discharge plus Regulation is never cut, under every reading of the FAQ: charge
+   about 10 MWh in the first period of the month (2.6k per 30 days) instead of sitting at
+   50 MWh, where 17 MW of Regulation is cut in every period (-251k per 30 days).
+2. **Value the SOC-dependent cap inside the SOC programme** instead of a hard floor: the
+   value of action x at SOC Y becomes h (x E(x) + min(100 − |x|, U(Y) − max(x, 0)) R(x)),
+   with U(Y) the cap (24). A hard floor at 60 already earns +49k per 30 days of arbitrage
+   over holding at 60; a floor at 55 earns +8.7k more where the cap is not binding but
+   loses 46.7k where it is, so the programme should decide where a dip is worth it.
+3. **Stack reserves on charging** (FAQ Q11): in a charging period offer Regulation 100 and
+   Contingency (or Primary) equal to the charge MW (net offered sum 100): +16k to +20k per
+   30 days. This needs an offered-MW capacity rule matching Q11/Q12 in the bid builders
+   and the validator (the strict rule forbids it).
+4. Plan SOC under the sqrt convention only (FAQ Q7), which widens the usable band; the
+   month-end requirement (50 %) no longer binds once the floor is near 60 MWh.
+
+The ranking of strategies does not depend on the FAQ ambiguities as long as the schedule
+stays inside the strict cap; plans that rely on low SOC depend on them strongly (the full
+strategy ranges from 916k to 1,255k over the variants).
+
 ### What to expect for November
 
 The headline above is the average of three training months, and the strategy settings

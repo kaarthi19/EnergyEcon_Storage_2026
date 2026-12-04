@@ -100,6 +100,140 @@ python -m bessbid backtest --data-dir D --work-dir W --bids some_october_bids.xl
 
 The summary goes to stdout and to `<work>/backtest_<label>.json`.
 
+## EMA's FAQ engine
+
+EMA's FAQ of 4 Dec 2026 describes its evaluation engine more closely than the hackathon
+rules did. The replica can now simulate it; the equations are (7f)–(8f) and (24)–(30) of
+[`formulation.md`](formulation.md). All of it is off by default (`Config.engine_*`), so the
+pre-FAQ engine and every earlier number reproduce exactly (Regulation only, October:
+2,058,188.5 per 30 days; full strategy Aug-Oct: 1,595,718 maker).
+
+| Rule | FAQ | Option | Values (default first) |
+|---|---|---|---|
+| BESS capacity rows | Q11, Q12 | `engine_capacity` | `physical` (Eq. (7)-(8)); `faq_signed`: discharge − charge + P + C + R <= 100, each direction <= 100, one direction only |
+| SOC limits the schedule | Q8, Q9 | `engine_soc` | `none`; `faq`: caps (24)-(27) from the SOC at the period start, SOC carried from the cleared schedule (29) |
+| form of the upward cap | Q8 | `engine_soc_form` | `strict` (× η_d), `no_eta` (Q8's "before discharge efficiency"), `net` (a charge offsets, Q11) |
+| where the caps act | Q9 | `engine_soc_where` | `in_lp` (LP rows, prices reflect them); `post` (cut after clearing, settle at the cleared prices) |
+| order of the `post` cut | Q9 | `engine_soc_cut` | `pro_rata`, `energy_first`, `as_first` |
+| ties | Q16 | `engine_tie` | `lp`; `strict`: a BESS band at exactly the price does not clear, the period is re-cleared |
+| efficiency | Q7 | `--convention` | the FAQ engine is run with `sqrt` (η_c = η_d = 0.922) |
+| settlement | Q4 | — | unchanged: π_E (dis − chg) h + Σ π_k MW_k h on the final quantities (30) |
+| price bounds | Q14 | `validate --faq` | offer prices in [0, 4500] S$/MWh; our prices (0.01, 3000) comply |
+
+`engine.faq_config(cfg)` (CLI `--engine faq`) turns on `faq_signed`, `faq` and `strict`
+ties and keeps the form, placement and cut order of the config (default: `strict`,
+`in_lp`, `pro_rata`, the **reference variant**). In maker mode with `in_lp`, the LP decides
+what to cut when the cap binds; it keeps the energy (which displaces dearer generation) and
+cuts Regulation. In taker mode `in_lp` is the surplus-maximising award at the fixed prices.
+Per period the backtest frame reports the caps, the MW cut per product (`cut_dis`,
+`cut_chg`, `cut_P`, `cut_C`, `cut_R`: awards without the caps minus awards with them; with
+`in_lp` the period is re-cleared without the caps only when the offer could exceed them)
+and the start-of-period SOC; the summary adds the totals (`cut_*_mw` in MW × periods,
+`cut_periods`) and the SOC range.
+
+```bash
+python -m bessbid backtest --data-dir D --work-dir W --strategy regulation --engine faq \
+    --month 2026-08 2026-09 2026-10 --mode both --convention sqrt [--soc-form net] [--soc-where post --soc-cut energy_first]
+python -m bessbid evaluate --data-dir D --work-dir W --engine faq --no-pf   # both engines side by side
+python scripts/faq_engine_matrix.py plan|matrix|november ...              # the tables below
+```
+
+### Aug-Oct walk-forward under the FAQ engine
+
+Revenue per 30 days in thousand S$, maker, Aug-Oct (92 days). In brackets: the average MW
+cut by the SOC caps per period / the periods with a cut per 30 days. `old` = the pre-FAQ
+engine; `cap_only` = the signed capacity rows and strict ties without SOC caps. Every
+strategy was planned as before (pre-FAQ assumptions; EMA's stack publication rule); only
+the settlement changes. `scripts/faq_engine_matrix.py` reproduces it.
+
+| Strategy | old | cap_only | **strict, in_lp** | no_eta, in_lp | net, in_lp | strict, post, pro rata | strict, post, energy first | strict, post, AS first |
+|---|---|---|---|---|---|---|---|---|
+| Regulation 100 MW (fallback) | 1,480.8 | 1,480.8 | **1,230.1** (17.0/1440) | 1,333.8 (10.0/1440) | 1,230.1 (17.0/1440) | 1,228.7 (17.0/1440) | 1,228.7 (17.0/1440) | 1,228.7 (17.0/1440) |
+| full (current submission) | 1,595.7 | 1,595.7 | **926.0** (40.3/776) | 940.3 (39.3/758) | 934.7 (39.4/755) | 1,110.6 (27.6/775) | 1,254.6 (18.3/765) | 915.6 (40.3/776) |
+| S3 physical + Contingency | 1,617.0 | 1,617.0 | **934.5** (42.2/805) | 949.7 (41.1/791) | 949.4 (40.3/776) | 1,121.7 (28.8/807) | 1,269.1 (19.1/797) | 922.6 (42.2/805) |
+| S4 sqrt efficiency | 1,602.6 | 1,602.6 | **889.9** (42.5/778) | 901.9 (41.7/763) | 899.3 (41.5/756) | 1,070.5 (30.0/793) | 1,216.7 (19.8/791) | 884.5 (42.5/778) |
+| S7 Regulation sustain, planned | 1,216.2 | 1,216.2 | **1,215.5** (0.1/9) | 1,215.8 (0.0/7) | 1,216.2 (0.0/0) | 1,215.5 (0.1/9) | 1,215.5 (0.1/9) | 1,215.5 (0.1/9) |
+| S2 robust (caps 20, margin 12) | 1,568.4 | 1,568.4 | **1,034.0** (32.2/812) | 1,066.6 (30.3/795) | 1,043.8 (31.1/778) | 1,283.6 (15.9/717) | 1,410.2 (7.8/705) | 1,014.7 (32.2/812) |
+| perfect foresight, cap 50 (old-engine values) | 1,654.1 | 1,654.1 | **989.9** (36.7/725) | 1,005.9 (35.7/705) | 1,013.1 (35.9/701) | 1,188.6 (24.5/716) | 1,318.3 (16.7/689) | 990.4 (36.7/725) |
+| *probe* hold 60 MWh, Regulation 100 | 1,478.2 | 1,478.2 | **1,478.2** (0/0) | 1,478.2 (0/0) | 1,478.2 (0/0) | 1,478.2 (0/0) | 1,478.2 (0/0) | 1,478.2 (0/0) |
+| *probe* hold 70 / 80 / 90 / 95 MWh | 1,475.7 / 1,473.1 / 1,470.5 / 1,469.1 | same | **same** (0/0) | same | same | same | same | same |
+| *probe* full strategy in SOC band [55, 93] | 1,536.2 | 1,536.2 | **1,480.8** (3.3/620) | 1,536.2 (0/0) | 1,481.0 (3.3/614) | 1,481.6 (3.2/620) | 1,498.7 (2.2/604) | 1,480.5 (3.3/620) |
+| *probe* full strategy in SOC band [60, 93] | 1,527.5 | 1,527.5 | **1,527.5** (0/0) | 1,527.5 (0/0) | 1,527.5 (0/0) | 1,527.5 (0/0) | 1,527.5 (0/0) | 1,527.5 (0/0) |
+| *probe* band [60, 93] + Contingency = charge MW on Regulation 100 | 1,536.2 | 1,547.7 | **1,544.0** (0.5/60) | 1,546.1 (0.2/34) | 1,547.6 (0.0/1) | 1,543.0 (0.5/60) | 1,543.0 (0.5/60) | 1,543.0 (0.5/60) |
+| *probe* full strategy in SOC band [70, 93] | 1,510.6 | 1,510.6 | **1,510.6** (0/0) | 1,510.6 (0/0) | 1,510.6 (0/0) | 1,510.6 (0/0) | 1,510.6 (0/0) | 1,510.6 (0/0) |
+| *probe* full + Contingency = charge MW on Regulation 100 | 1,617.0 | 1,645.1 | **940.0** (44.8/824) | 956.5 (43.6/812) | 962.7 (42.2/805) | 1,128.2 (31.3/824) | 1,275.5 (21.6/815) | 927.1 (44.8/824) |
+
+Taker (actual prices) gives the same ranking: Regulation only 1,625.5 old / 1,348.7 strict
+in_lp; full 1,755.3 / 979.1; hold 60 MWh 1,622.9 / 1,622.9; band [60, 93] 1,675.1 /
+1,675.1; band [60, 93] + Contingency 1,683.9 / 1,692.0.
+
+The probes are bid tables built by the script: *hold X* charges at 3000 in period 1 to X MWh
+(sqrt convention; Regulation 100 minus the charge in that period), then offers Regulation
+100 at 0.01 only; zero activation keeps the SOC at X. *band [B, 93]* is the full strategy
+planned with SOC limits [B, 95] and a 2 MWh margin (soc_min_frac = (B − 2)/100, initial and
+terminal SOC B) plus an extra charge in period 1 that lifts the real SOC from 50 to B MWh;
+everything else is the default (all three efficiency conventions, 50 MW caps, ramp 42 MW).
+*+ Contingency* raises Regulation to 100 MW and adds Contingency equal to the charge MW in
+every charging period (offered net sum 100, FAQ Q11; not allowed by our strict offered-MW
+rule).
+
+**What the numbers say.**
+
+- *The SOC cap, not the capacity rows, is what matters.* The signed rows alone change
+  nothing for our bids (`cap_only` = `old`), except where reserves are stacked on a charge.
+- *Regulation only loses 17 %.* At 50 MWh the strict cap is 45 × 0.922 / 0.5 = 83.0 MW, so
+  17 MW of Regulation is cut in every period: -250.7k per 30 days (no_eta: 90 MW, -147.0k).
+  Our cut Regulation is replaced by generator Regulation at almost the same price, so the
+  loss is nearly proportional (October: 2,058.2k → 1,709.2k, × 0.830 against a cap ratio
+  of 0.830).
+- *The current full strategy collapses* to 926.0k (-669.7k, -42 %), below Regulation only.
+  Its SOC averages 48 MWh and reaches 10.4 MWh, so in 776 periods per 30 days (54 %) the cap
+  cuts on average 40 MW of Regulation (in `in_lp` the LP keeps the energy, which displaces
+  dearer generation). Every variant loses at least 341k; `post` with energy first loses the
+  least (1,254.6k) because cutting the discharge keeps the SOC up for later periods, while
+  `as_first` and `in_lp` drain it. The perfect-foresight plan of the old engine collapses the
+  same way (989.9k): with these rules the old objective is wrong, not the forecast.
+- *The value is in keeping the SOC above 59.2 MWh.* With S ≥ 5 + 100 × 0.5 / 0.922 = 59.2 MWh
+  at every period start, 100 MW of discharge plus Regulation is never cut, under any variant.
+  Charging 10 MWh in period 1 and then offering Regulation 100 (hold 60) earns 1,478.2k:
+  +248.1k over Regulation only, for a charge that costs 2.6k. Holding higher costs about
+  2.6k per 10 MWh and earns nothing more.
+- *Energy arbitrage inside the band still pays.* The full strategy planned inside [60, 93]
+  earns 1,527.5k under every variant: +49.3k over hold 60 (energy +83.4k, Regulation -34.1k
+  as energy MW displace it), +601.5k over the current plan and +297.4k over Regulation only
+  under the reference engine. The unrestricted range was worth +114.9k under the old engine,
+  so the floor costs about 66k of arbitrage and saves about 600k of Regulation. [70, 93]
+  earns 1,510.6k (-16.9k); [55, 93] earns more under the old engine and no_eta (1,536.2k,
+  +8.7k) but is cut in 620 periods per 30 days under strict and net (1,480.8k, -46.7k).
+  So a band floor at the strict threshold is the robust choice: it gives the same revenue
+  under all ten variants.
+- *Reserves on top of charging* (FAQ Q11) add +16.4k (strict, in_lp) to +20.0k (net,
+  in_lp; cap_only +20.1k) on the [60, 93] band. Under strict the cap cuts some of that
+  Contingency, since 100 + charge MW of upward capacity needs S ≥ 59.2 + 0.54 × charge MW.
+- *Taker and maker agree*. Strict ties and the one-direction re-clear never fired in any
+  run (no BESS band was marginal, and no bid offers both directions).
+
+### November on its lead-2 h forecast market
+
+`scripts/faq_engine_matrix.py november` builds November's market from what the
+forecaster fitted at Oct 31 00:00 uses at each period's gate (stack forecast, T's own
+lead-2 h net-demand vintage plus the expected outage, the calendar's requirements) and
+clears the current workbook (`d45c6e74...`) and the probes in it. Revenue for the 30 days
+of November, thousand S$:
+
+| Policy | old maker | strict, in_lp maker | net, in_lp maker | strict, post, energy first maker | old taker | strict, in_lp taker |
+|---|---|---|---|---|---|---|
+| Regulation 100 MW | 1,204.2 | 1,000.2 | 1,000.2 | 999.2 | 1,293.0 | 1,072.9 |
+| current workbook (full) | 1,300.8 | 770.2 | 779.8 | 1,025.3 | 1,403.4 | 819.4 |
+| hold 60 MWh | 1,200.9 | 1,200.9 | 1,200.9 | 1,200.9 | 1,289.7 | 1,289.7 |
+| band [60, 93], planned for November | 1,243.8 | 1,243.8 | 1,243.8 | 1,243.8 | 1,333.4 | 1,333.4 |
+| band [60, 93] + Contingency on charge | 1,252.2 | 1,259.7 | 1,263.4 | 1,258.7 | 1,341.9 | 1,349.5 |
+
+Under the old engine the workbook's uplift on this market is +96.6k (maker), as measured
+before the notice (+96.7k). Under the reference FAQ engine the workbook makes 770.2k:
+-230.0k against Regulation only and -473.6k against the band-[60, 93] plan. The workbook
+cuts 43.5 MW on average in 839 of 1440 periods; its start-of-period SOC averages 45.6 MWh.
+
 ## Price forecasts
 
 Prices are forecast structurally, the way EMA clears them: a forecast offer stack, forecast
