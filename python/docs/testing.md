@@ -2,8 +2,8 @@
 
 ```bash
 cd python
-env -u BESSBID_DATA_DIR python -m pytest   # synthetic markets only: 239 passed, 25 skipped (about 10 min)
-BESSBID_DATA_DIR="/path/to/ema bidding comp" BESSBID_WORK_DIR=/path/to/work python -m pytest   # 264 passed (about 20 min)
+env -u BESSBID_DATA_DIR python -m pytest   # synthetic markets only: 243 passed, 25 skipped (about 10 min)
+BESSBID_DATA_DIR="/path/to/ema bidding comp" BESSBID_WORK_DIR=/path/to/work python -m pytest   # 268 passed (about 15-20 min)
 ```
 
 Tests marked `data` run only when `BESSBID_DATA_DIR` is set. They check the following:
@@ -95,7 +95,17 @@ pre-dispatch file is missing or covers only part of the month, that
 lead-2 h / 3 h vintages, and the Regulation-only fallback when planning fails.
 `test_strategy_full.py` also checks the calendar check (consistent on the synthetic market,
 flagged for a calendar shifted by one day). `test_io.py` checks whole-word and
-folder-based file classification and header trimming.
+folder-based file classification and header trimming, and the timestamp rule of EMA's
+notice of 4 Dec 2026 (period numbers are the reference): `rebuild_period_ts`, the clearing
+and pre-dispatch loaders rebuilding a mismatched `period_sgt` with a counted warning (and
+still raising on a 12 h ambiguity or a conflict the rebuild creates), and `copied_dates`
+on June rows labelled 8 h late. `test_infoset.py` checks EMA's publication examples
+(3 Jun 00:00 -> 1 Jul 00:00, 3 Jun 00:30 -> 1 Jul 00:30, 4 Oct 00:00 -> 1 Nov 00:00) through
+the loader, the 65-min gate on top (first usable for the period 28 d 1 h 30 min later), and
+the 8 h later `"column"` reading. `test_forecast.py` checks that the rows the new rule adds
+(published by ts + 28 d but not by the column's ts + 28 d 8 h) are read by the default
+rule and ignored by `"column"`. The no-leak perturbation helper (`tests/perturb.py`)
+perturbs every stack row not published under the configured rule.
 
 `test_contingency.py` checks the options behind the scenario configs
 (`config/scenarios/`): the `physical` capacity reading in the builders and the validator;

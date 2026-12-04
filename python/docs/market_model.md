@@ -138,7 +138,8 @@ forecast never depends on earlier solves).
   against the fit cut and writes an audit entry.
 
 Walk-forward accuracy, Aug-Oct, monthly refits at 00:00 the day before each month (MAE in
-SGD/MWh; spike = price > 400):
+SGD/MWh; spike = price > 400; measured under the pre-notice stack publication reading,
+ts + 28 d 8 h, not re-measured under EMA's ts + 28 d):
 
 | | Energy MAE | Primary | Contingency | Regulation | Energy spike precision / recall |
 |---|---|---|---|---|---|

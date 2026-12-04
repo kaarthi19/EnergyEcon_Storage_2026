@@ -133,17 +133,26 @@ because the energy offers always clear.
 
 | Month | Regulation only, maker | Full, maker | Uplift, maker | Uplift, taker | Perfect-foresight uplift (cap 50 MW, maker) |
 |---|---|---|---|---|---|
-| Aug | 1,205,144 | 1,315,124 | +109,980 | +126,932 | +153,841 |
-| Sep | 1,209,195 | 1,329,542 | +120,348 | +128,011 | +157,567 |
-| Oct | 2,126,795 | 2,247,849 | +121,054 | +143,123 | +220,019 |
-| **per 30 days** | 1,480,804 | 1,595,385 | **+114,581** | **+129,804** | +173,291 |
+| Aug | 1,205,144 | 1,315,064 | +109,921 | +126,899 | +153,841 |
+| Sep | 1,209,195 | 1,330,458 | +121,263 | +128,918 | +157,567 |
+| Oct | 2,126,795 | 2,248,014 | +121,219 | +142,252 | +220,019 |
+| **per 30 days** | 1,480,804 | 1,595,718 | **+114,914** | **+129,805** | +173,291 |
 
-(With the 42 MW ramp limit and the strict clearing cut. The perfect-foresight bound obeys
-the same ramp limit.) These are training-month averages; **for November expect about +100k
-(maker), not +115k** (see "What to expect for November" below).
+(With the 42 MW ramp limit, the strict clearing cut and EMA's stack publication rule of
+4 Dec 2026, ts + 28 d. The perfect-foresight bound obeys the same ramp limit and does not
+depend on the publication rule.) Under the pre-notice reading (`stack_pub_rule = "column"`,
+ts + 28 d 8 h) the full strategy made 1,315,124 / 1,329,542 / 2,247,849 (maker) and
+1,595,385 per 30 days: uplifts +109,980 / +120,348 / +121,054, per 30 days +114,581 maker
+and +129,804 taker. The 8 h earlier stacks change 124 / 84 / 109 planned periods in Aug /
+Sep / Oct and are worth +0.3k (maker) and +0.0k (taker) per 30 days: -0.1k / +0.9k / +0.2k
+maker, -0.0k / +0.9k / -0.9k taker by month. These are training-month averages; **for
+November expect about +100k (maker), not +115k** (see "What to expect for November" below).
 
 - **Positive in every month** under both modes.
 - The full strategy captures 66 % of the perfect-foresight uplift (maker).
+- The investigations and option comparisons below (ramp limit, clearing cut, sizes, margins,
+  `event_recharge`, `event_bias`) were run under the pre-notice publication reading; their
+  default rows (+114,581 / +129,804) are the comparable baseline, not the table above.
 - **Cost of the ramp limit:** none measurable. Without it (`bess_ramp_mw = 0`) the uplift
   is +114,437 (maker) and +129,815 (taker) per 30 days; with it, +114,581 and +129,804. The
   plans already ramp in and out over several periods because the price curves are smooth,
@@ -151,8 +160,8 @@ the same ramp limit.) These are training-month averages; **for November expect a
   to 64.6 MW).
 - **Cost of the strict clearing cut** (not using the period that ends exactly at the fit
   time): -0.6k maker, +0.2k taker per 30 days against the earlier, inclusive cut.
-- **Revenue by product, Aug-Oct, maker:** energy +614,748; Regulation 4,277,768
-  (-263,365 against Regulation only, because the energy MW displace Regulation MW).
+- **Revenue by product, Aug-Oct, maker:** energy +615,821; Regulation 4,277,714
+  (-263,419 against Regulation only, because the energy MW displace Regulation MW).
 - **SOC range:** [7.0, 93.0] MWh under the all-loss-on-discharge convention,
   [10.4, 89.6] under sqrt, and [13.4, 86.6] under all-loss-on-charge.
 - **0 breaches** under all three conventions in both modes. Every month ends at >= 50 %.
@@ -405,8 +414,8 @@ against 155 MWh for `"overnight"` alone), and the Nov 20 recharge disappears.
 both modes without a breach or a worse shifted-calendar downside; `"residual"` loses in Aug
 and Oct in both modes and its three-month total is +0.2k (maker) / -0.3k (taker) per 30
 days, which is noise. Combined with the overnight exception it loses in Sep and Oct. The
-November workbook is therefore unchanged (`c6260df2...`); with `event_bias = "residual"` it
-would be `2023c8a93eff3629317098d5b8390be942130437e04df407baec00c54fd74a77`. The option
+November workbook was therefore unchanged (`c6260df2...`, under the pre-notice stack
+publication reading); with `event_bias = "residual"` it would have been `2023c8a93eff3629317098d5b8390be942130437e04df407baec00c54fd74a77`. The option
 stays in the code and in `config/default.toml`, tested: the corrected forecast is the better
 input for any future use that charges inside events or values event hours against ordinary
 ones (e.g. a stochastic programme over calendar scenarios).
@@ -418,7 +427,9 @@ The headline above is the average of three training months, and the strategy set
 them. November itself has less energy value: no energy on Nov 20 and Nov 26 (event
 windows), little on Nov 4 and 15, a pre-charge on Nov 18 that costs money, and the gain on
 Nov 19. Clearing the November plan against the forecast November market (the forecast stack
-and net demand fitted at the Oct 31 cut, an independent LP) gives:
+and net demand fitted at the Oct 31 cut, an independent LP) gives (for the plan made under
+the pre-notice stack publication reading, workbook `c6260df2...`; not re-run for the
+current plan, which differs in the energy MW of 109 November periods):
 
 | November scenario | Uplift, maker | Uplift, taker |
 |---|---|---|

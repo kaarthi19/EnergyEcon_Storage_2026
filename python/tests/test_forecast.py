@@ -308,3 +308,31 @@ def test_no_leak_test_is_sensitive(world):
     info = InfoSet(Config(), world["clearing"], world["predispatch"], None, st)
     b = Forecaster(info).fit(d - pd.Timedelta(days=1)).lead2(Tt)
     assert a["E"] != b["E"]
+
+
+
+def test_new_publication_rule_reads_the_8h_window(world):
+    """EMA's rule (ts + 28 d) makes stacks usable 8 h earlier than the file's column
+    (ts + 28 d 8 h). For the day-ahead forecast of day D made at 00:00 of D-1 that window is
+    D-30 16:00 < ts <= D-29 00:00, so D's evening periods (16:30-23:30) blend the stack of
+    D-30 instead of D-31 (and a factor model fitted at d sees them too). Rows in the window
+    must be read under the default rule (changing them changes the evening forecasts) and
+    must not be read under the "column" rule."""
+    d = T("2026-09-03 00:00")
+    day = d + pd.Timedelta(days=1)
+    s = world["stacks"]
+    win = ((s["ts"] + pd.Timedelta(days=28) <= d) & (s["pub"] > d)).to_numpy()
+    assert win.any() and s.loc[win, "ts"].min() > T("2026-08-05 16:00")
+    st = s.copy()
+    st.loc[win, "price"] = st.loc[win, "price"] * 1.37 + 5.0
+    out = {}
+    for rule in ("ts_plus_28d", "column"):
+        cfg = Config(stack_pub_rule=rule)
+        a = Forecaster(InfoSet(cfg, world["clearing"], world["predispatch"], None, s)).fit(d).day_ahead(day, d)
+        b = Forecaster(InfoSet(cfg, world["clearing"], world["predispatch"], None, st)).fit(d).day_ahead(day, d)
+        out[rule] = (a, b)
+    a, b = out["column"]
+    assert frames_equal(a, b, ["E", "P", "C", "R"])
+    a, b = out["ts_plus_28d"]
+    ev = (pd.DatetimeIndex(a["ts"] if "ts" in a else a.index).hour >= 16)
+    assert not np.array_equal(a["E"].to_numpy()[ev], b["E"].to_numpy()[ev])

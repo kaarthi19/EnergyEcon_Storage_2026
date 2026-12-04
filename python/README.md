@@ -15,7 +15,8 @@ forecasts that include our own price impact: the forecast offer stack is cleared
 replica of EMA's clearing LP with our offer inside. The plan respects the strict 100 MW
 capacity rule, the SOC limits under every efficiency convention, a ramp limit and the
 information rules. In walk-forward tests on August-October it adds about +115k S$ per
-30 days over Regulation alone as a price maker (+130k as a price taker). For November we
+30 days over Regulation alone as a price maker (+130k as a price taker; +114,914 and
++129,805 under EMA's stack publication rule of 4 Dec 2026). For November we
 expect about +100k. The full strategy description is in
 [`docs/strategy.md`](docs/strategy.md).
 
@@ -35,7 +36,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt -r requirements-figures.txt
 
-# unit tests on small synthetic markets; no EMA data needed (239 passed, 25 skipped; about 10 minutes)
+# unit tests on small synthetic markets; no EMA data needed (243 passed, 25 skipped; about 10 minutes)
 # (env -u keeps the slower data tests off even if BESSBID_DATA_DIR is set in your shell)
 env -u BESSBID_DATA_DIR python -m pytest -q
 
@@ -83,9 +84,14 @@ has these fingerprints, which `generate` writes to the manifest:
 
 | | SHA-256 |
 |---|---|
-| `submission.xlsx` | `c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5` |
-| bid table (`table_sha256`, independent of the xlsx writer) | `2240964c8146686f238c01d686b897774955ed4aaaafd73229675c8c25c2ce30` |
-| `submission.plan.csv` | `164bbefd51859fe1c9d7512f5c481ecc174318850ab16397d5d558511f3cb3a5` |
+| `submission.xlsx` | `d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` |
+| bid table (`table_sha256`, independent of the xlsx writer) | `d2799d4190f9df24a5c32edad4781b7d7e440536652a8940964ca9567199fd32` |
+| `submission.plan.csv` | `56b49064e7921091b4fb0304509d4ed77f8feba9a3fc77b4b65e8082c5eb5ca8` |
+
+These follow EMA's timestamp notice of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`). Under
+the pre-notice reading (`stack_pub_rule = "column"`) the workbook was `c6260df2...d1a5`
+(plan `164bbefd...b3a5`); the energy MW (and so the Regulation MW) differ in 109 of 1440
+periods.
 
 Running with `--config config/default.toml` or with no `--config` gives the same bytes.
 

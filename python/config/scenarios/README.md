@@ -16,9 +16,12 @@ A scenario file holds only the keys it changes; everything else keeps the defaul
 `config/default.toml`. Keys of different files do not overlap except where noted, so two
 answers can be combined by copying both files' keys into one file (see "Combining answers").
 `scripts/scenario_matrix.sh` regenerates every scenario's November workbook (and, with
-`--evaluate`, its walk-forward) into a work dir. **The default config is unchanged**: it
-still gives the submitted workbook,
-`c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5`.
+`--evaluate`, its walk-forward) into a work dir. The default config gives the workbook
+`d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` under EMA's stack
+publication rule of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`; under the earlier
+`"column"` reading it was `c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5`).
+The gains, compliance figures and baseline numbers below were measured under that earlier
+reading and have not been re-run; the fingerprints were regenerated under the new rule.
 
 **How the numbers were made.** Each config was run through the Aug-Oct walk-forward exactly
 like the default (`python -m bessbid evaluate --no-pf --config <file>`, with
@@ -55,31 +58,31 @@ and the capacity rows (S3) were checked period by period on the walk-forward's p
 
 ## November workbook fingerprints
 
-SHA-256 of the November workbook each config gives (`scripts/scenario_matrix.sh` with the
-same data folder; every one passes `bessbid validate` against its own config). Only configs
+SHA-256 of the November workbook each config gives under EMA's stack publication rule of
+4 Dec 2026 (`scripts/scenario_matrix.sh` with the same data folder; every one passes `bessbid validate` against its own config). Only configs
 whose workbook differs from the default are listed; `s4_eff_discharge.toml` gives the
 default's workbook.
 
 | Config | Workbook SHA-256 |
 |---|---|
-| `default.toml` (submitted) | `c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5` |
-| `s1_pr_bands_events` | `6a5880347cde7ae2c1aad05de750c0c89ffa815e4ba82b22706c2f713537f545` |
-| `s2_caps30` | `664edee9bcb19f76bb2982689c9cbf1997b209f66d4f2e4bfa7f951dad5d9ec5` |
-| `s2_margin6` | `2c3071ea5663c54cdeeb17c5057ac1893b49732bfc3961e647368708e34b0d1e` |
-| `s2_margin12` | `bd91f33f35b0f87a0ba193782c862ca6b4674b9d14015a1a4fb74255dc4e65b3` |
-| `s2_margin25` | `d232965267cd8c60a960b3eb6e90d219fa6448cf2e34e6a24802c8928127edb2` |
-| `s2_robust_c20_m12` | `861322adee8d45e2bb44d79aa34ef8a760764e9073d17a81705233200f925689` |
-| `s3_physical_contingency` | `f3cb7de635288ef83d41e63c460435ce47cc300fd44e267557a1d5357effef03` |
-| `s3_physical_contingency_planned` | `78a28ade45b2859144b3a7116d49df5d17262defdd84819001d999c08ca7d179` |
-| `s4_eff_sqrt` | `b18ec1574f913b4e20c7655f17051fdb4cb0737a1d227a8aa8ed84e5c688dade` |
-| `s4_eff_charge` | `ef6b51e8f9889f071287d11496b558fa8299263e3179ee039c71edfa5090de69` |
-| `s5_broad_predispatch` | `4b8f71df19a34848cfcd94b3a8dec01f0a5ccc7a301227ccde6965c37a5c8413` |
-| `s6_no_ramp` | `229c4503e6747db5205b8aacea55df683421f21619fed87fd68a0a8639aedb42` |
-| `s6_ramp20` | `c96924fc798d1b64f726883fd73024b9b4356fdaad72a405f6ce3fc6a40276b4` |
-| `s7_regulation_sustain_planned` | `7606a990731875bd529103bbd5d61af3acc3026d84c86334d075300f8b92a4d0` |
-| `s7_regulation_sustain_posthoc` | `f33b4700f70d56fef92966fd2e473c165feeb67a93da36bad2a7bc6a9e5ea226` |
-| `s9_offer_cap1000` | `09123ee91e55fe6ed9d42b61146bc9c052e8c0f692db7e17e1018dcaa016ce39` |
-| `s9_offer_cap2058` | `029a6ab856b3b9d2f2eee96fd6381ab975fc07a26257cee00e534d7d64e6b42b` |
+| `default.toml` (submitted) | `d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` |
+| `s1_pr_bands_events` | `7f32b66ad32308b201d1bbb4422e20e15eb25ddf5c604731b21ddc19795622b1` |
+| `s2_caps30` | `9f94eb71889c5d68b947d55d3456240e0377601bbc02d96af9ea2ad1494adfd6` |
+| `s2_margin6` | `75cf8764392ae706fb9dc264740ef5cd22e5f254c7bbf716106fa54256bc156d` |
+| `s2_margin12` | `caf7fca0b7121a29a1f07a37c41dd3b8c6d0ef42c264f614478ea4663f8d112e` |
+| `s2_margin25` | `1209682e1c7fb9e36b127e8ff8216441170dab6ec609cc915e81e04fecb5e110` |
+| `s2_robust_c20_m12` | `97b43e4ee4eabf76f436a8cde517016523c873f613220a10f74454590384ef67` |
+| `s3_physical_contingency` | `71895f2a182e4640b99a7e5588ff6880a3d4ce43a04f38f0ebd488f11abd051b` |
+| `s3_physical_contingency_planned` | `1608a2c7a186a26140e01011b9bd21e85eca6d466ae16b213cfdcf2f9000b34e` |
+| `s4_eff_sqrt` | `f2f0fa3b27e5fbfaf0e397d831d807a86ba478048ceb6f437ebcaf2fcee70db8` |
+| `s4_eff_charge` | `78b36a25cf88ec82416237229fd6a2f37a1c7eb32d639085cef5f02c9e26ed3b` |
+| `s5_broad_predispatch` | `33e1e460f1b8f05b589e37a8f37196ed697e2def9dadf65e809c3000d77da478` |
+| `s6_no_ramp` | `fe2c91871f5ae43e46fe054b3f3ca02e0c56077051211da201f276fc030f2815` |
+| `s6_ramp20` | `d7e7b3e0e9aee52972617bca8c6c35f6ac45160c40e332c0eee43157ffb83120` |
+| `s7_regulation_sustain_planned` | `2bb18f821299c85be973f5528005f9de7b8b09c468986fb0deed7a79a0eebb49` |
+| `s7_regulation_sustain_posthoc` | `0a300d5e6924b7b4722bee0bcde3b0a2edd466253c48d2a4889563c131eae15e` |
+| `s9_offer_cap1000` | `2715285bb575d2e824010dad41c6c546afc7ff983fad2d615faba0b8319e1fcd` |
+| `s9_offer_cap2058` | `d114583e3e8bd0e0d8fd3143c3429e62bb83ee745b7d603add293c75e544b114` |
 
 ## Notes
 
