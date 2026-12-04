@@ -279,32 +279,41 @@ class BessOffer:
 
 @dataclass(frozen=True)
 class SocCaps:
-    """SOC limits on the scheduled BESS MW of one period (``docs/formulation.md`` (24)-(27)).
+    """SOC limits on the scheduled BESS MW of one period (``docs/formulation.md`` (24)-(27),
+    (27d)).
 
     ``up``: limit of discharge + P + C + R (``net=False``) or of discharge - charge + P + C + R
     (``net=True``); ``dis``: limit of discharge alone (the stored energy, after the discharge
     efficiency); ``chg``: limit of charge (the headroom below SOC_max, before the charge
-    efficiency). MW, >= 0; ``inf`` = no limit."""
+    efficiency); ``down``: limit of charge + R - discharge / ``rte`` (two-sided Regulation,
+    Eq. (27d); the row eta_c (charge + R) - discharge / eta_d <= (SOC_max - SOC) / h divided by
+    eta_c, so ``rte`` = eta_c eta_d). MW, >= 0; ``inf`` = no limit."""
 
     up: float = float("inf")
     dis: float = float("inf")
     chg: float = float("inf")
     net: bool = False
+    down: float = float("inf")
+    rte: float = 0.85
 
-    def binds(self, dis: float, chg: float, res: float, tol: float = 1e-9) -> bool:
-        """Could offered MW (``dis``, ``chg``, total reserve ``res``) exceed these caps?"""
-        return (dis + res > self.up + tol or dis > self.dis + tol or chg > self.chg + tol)
+    def binds(self, dis: float, chg: float, res: float, tol: float = 1e-9, reg: float = 0.0) -> bool:
+        """Could offered MW (``dis``, ``chg``, total reserve ``res``, of which Regulation
+        ``reg``) exceed these caps?"""
+        return (dis + res > self.up + tol or dis > self.dis + tol or chg > self.chg + tol
+                or chg + reg > self.down + tol)
 
 
-def soc_caps(soc: float, cfg: Config, conv: tuple[float, float], form: str = "strict") -> SocCaps:
-    """SOC caps of a period that starts at ``soc`` MWh (EMA FAQ Q8/Q9; Eq. (24)-(27)).
+def soc_caps(soc: float, cfg: Config, conv: tuple[float, float], form: str = "strict",
+             reg_down: bool = False) -> SocCaps:
+    """SOC caps of a period that starts at ``soc`` MWh (EMA FAQ Q8/Q9; Eq. (24)-(27), (27d)).
 
     With h the period length and (eta_c, eta_d) = ``conv``::
 
-        up  = (soc - SOC_min) * eta_d / h       'strict' and 'net'          (24), (26)
-            = (soc - SOC_min) / h               'no_eta' (FAQ Q8's 10 MW)   (25)
-        dis = (soc - SOC_min) * eta_d / h       (the energy itself never takes SOC below SOC_min)
-        chg = (SOC_max - soc) / (eta_c * h)                                 (27)
+        up   = (soc - SOC_min) * eta_d / h       'strict' and 'net'          (24), (26)
+             = (soc - SOC_min) / h               'no_eta' (FAQ Q8's 10 MW)   (25)
+        dis  = (soc - SOC_min) * eta_d / h       (the energy itself never takes SOC below SOC_min)
+        chg  = (SOC_max - soc) / (eta_c * h)                                 (27)
+        down = chg  (charge + R - dis / (eta_c eta_d) <= down), only with ``reg_down``   (27d)
     """
     from .config import ENGINE_SOC_FORMS
 
@@ -316,21 +325,25 @@ def soc_caps(soc: float, cfg: Config, conv: tuple[float, float], form: str = "st
     dis = avail * ed / h
     up = avail / h if form == "no_eta" else dis
     chg = max(cfg.soc_max_mwh - float(soc), 0.0) / (ec * h)
-    return SocCaps(up=up, dis=dis, chg=chg, net=form == "net")
+    return SocCaps(up=up, dis=dis, chg=chg, net=form == "net", down=chg if reg_down else float("inf"),
+                   rte=ec * ed)
 
 
 def soc_cut(aw: Mapping[str, float], caps: SocCaps, order: str = "pro_rata", pmax: float = 100.0,
             capacity: str = "faq_signed") -> dict[str, float]:
     """Post-clearing cut of awarded BESS MW to the SOC caps (``engine_soc_where='post'``,
-    Eq. (28)).
+    Eq. (28), (28d)).
 
     ``aw``: {dis, chg, P, C, R} totals (MW). The charge is cut to ``caps.chg`` and the
     discharge to ``caps.dis``; then, if discharge + P + C + R exceeds its limit L (``caps.up``,
     plus the remaining charge for ``net`` caps, and at most ``pmax`` + charge under the signed
     capacity row, which a smaller charge tightens), the excess is removed in ``order``:
     ``pro_rata`` (discharge and all reserves in proportion), ``energy_first`` (discharge, then
-    reserves pro rata) or ``as_first`` (reserves pro rata, then discharge). Returns the cut
-    awards with ``net`` = dis - chg."""
+    reserves pro rata) or ``as_first`` (reserves pro rata, then discharge). With a finite
+    ``caps.down`` (two-sided Regulation), if charge + R then exceeds L_d = ``caps.down`` +
+    discharge / ``caps.rte``, that excess is removed from the charge and Regulation in the same
+    ``order`` (``pro_rata``: both in proportion; ``energy_first``: charge first;
+    ``as_first``: Regulation first). Returns the cut awards with ``net`` = dis - chg."""
     from .config import ENGINE_SOC_CUTS
 
     if order not in ENGINE_SOC_CUTS:
@@ -364,14 +377,41 @@ def soc_cut(aw: Mapping[str, float], caps: SocCaps, order: str = "pro_rata", pma
             else:
                 rest = cut_res(excess)
                 d -= min(rest, d)
+    if np.isfinite(caps.down):  # Eq. (28d): the down-side row of two-sided Regulation
+        lim_d = max(caps.down + d / caps.rte, 0.0)
+        r = res["R"]
+        excess = g + r - lim_d
+        if excess > 1e-12:
+            if order == "pro_rata":
+                f = lim_d / (g + r)
+                g, r = g * f, r * f
+            elif order == "energy_first":
+                a = min(excess, g)
+                g -= a
+                r -= min(excess - a, r)
+            else:
+                a = min(excess, r)
+                r -= a
+                g -= min(excess - a, g)
+            res["R"] = r
+            # a smaller charge tightens (7f) and the net form of (26): cut reserves pro rata
+            lim2 = caps.up + (g if caps.net else 0.0)
+            if capacity == "faq_signed":
+                lim2 = min(lim2, pmax + g)
+            tot = sum(res.values())
+            over = d + tot - max(lim2, 0.0)
+            if over > 1e-12 and tot > 0:
+                res = {k: v * (1.0 - min(over, tot) / tot) for k, v in res.items()}
     return {"dis": d, "chg": g, "net": d - g, **res}
 
 
-def faq_config(cfg: Config) -> Config:
+def faq_config(cfg: Config, two_sided: bool | None = None) -> Config:
     """``cfg`` with EMA's FAQ engine (signed capacity rows, SOC-limited scheduling, strict
     ties); the SOC cap form, where it acts and the cut order stay as ``cfg`` sets them
-    (defaults: ``strict``, ``in_lp``, ``pro_rata``)."""
-    return cfg.replace(engine_capacity="faq_signed", engine_soc="faq", engine_tie="strict")
+    (defaults: ``strict``, ``in_lp``, ``pro_rata``). ``two_sided``: also limit Regulation on
+    the charge side (``engine_reg_down``, the 'faq_2s' reading); None keeps ``cfg``'s value."""
+    out = cfg.replace(engine_capacity="faq_signed", engine_soc="faq", engine_tie="strict")
+    return out if two_sided is None else out.replace(engine_reg_down=bool(two_sided))
 
 
 # --------------------------------------------------------------------------------------
@@ -473,7 +513,8 @@ class _Model:
 
     ``capacity``: BESS rows ``physical`` (Eq. (7)-(8)) or ``faq_signed`` (Eq. (7f)-(8f));
     ``soc``: no SOC rows (None), or the rows of Eq. (24)-(27) with a ``gross`` or ``net``
-    upward row. With the defaults the model is exactly the pre-FAQ one."""
+    upward row, plus the down-side Regulation row (27d) if it ends in ``+down``. With the
+    defaults the model is exactly the pre-FAQ one."""
 
     def __init__(self, F: int, B: int, cfg: Config, threads: int = 1, capacity: str = "physical",
                  soc: str | None = None):
@@ -497,9 +538,15 @@ class _Model:
         if signed:  # Eq. (8f): discharge <= P_max (rBd is the signed row, rBc charge <= P_max)
             self.rBx = self.nr
             self.nr += 1
+        down = soc is not None and soc.endswith("+down")
+        soc_form = None if soc is None else soc.split("+")[0]
         if soc is not None:  # Eq. (24)-(27): upward, discharge-energy and charge-headroom rows
             self.rSu, self.rSd, self.rSc = self.nr, self.nr + 1, self.nr + 2
             self.nr += 3
+        self.rSdn = None
+        if down:  # Eq. (27d): charge + R - discharge / rte <= down
+            self.rSdn = self.nr
+            self.nr += 1
         cols: list[list[tuple[int, float]]] = [[] for _ in range(self.nv)]
         for f in range(F):
             for b in range(B):
@@ -519,8 +566,11 @@ class _Model:
             if soc is not None:
                 cols[self.iD + j] += [(self.rSu, 1.0), (self.rSd, 1.0)]  # Eq. (24)-(26)
                 cols[self.iG + j].append((self.rSc, 1.0))  # Eq. (27): charge headroom
-                if soc == "net":
+                if soc_form == "net":
                     cols[self.iG + j].append((self.rSu, -1.0))  # Eq. (26): net upward row
+            if down:
+                cols[self.iD + j].append((self.rSdn, -1.0 / cfg.round_trip_eff))  # Eq. (27d)
+                cols[self.iG + j].append((self.rSdn, 1.0))  # Eq. (27d)
         for kk, k in enumerate(RES):
             for j in range(MAX_AS_BANDS):
                 c = [(self.rRes + kk, 1.0), (self.rBd, 1.0)]  # Eq. (3), Eq. (7): BESS reserve
@@ -528,6 +578,8 @@ class _Model:
                     c.append((self.rBc, 1.0))  # Eq. (8): Regulation also limits charging
                 if soc is not None:
                     c.append((self.rSu, 1.0))  # Eq. (24)-(26): reserves need stored energy
+                if down and k == "R":
+                    c.append((self.rSdn, 1.0))  # Eq. (27d): Regulation needs headroom too
                 cols[self.iB[k] + j] += c
         start, index, value = [0], [], []
         for c in cols:
@@ -632,7 +684,14 @@ class ClearingEngine:
         if bess is not None and not isinstance(bess, BessOffer):
             bess = BessOffer.from_period_bid(bess)
         F, B = stack.e_q.shape
-        m = self._model(F, B, None if soc is None else ("net" if soc.net else "gross"))
+        skey = None
+        if soc is not None:
+            skey = "net" if soc.net else "gross"
+            if np.isfinite(soc.down):
+                if abs(soc.rte - self.cfg.round_trip_eff) > 1e-9:
+                    raise EngineError("two-sided SOC caps need eta_c * eta_d == round_trip_eff")
+                skey += "+down"
+        m = self._model(F, B, skey)
         h = m.h
         if isinstance(req, Mapping):
             rq = (float(req["P"]), float(req["C"]), float(req["R"]))
@@ -685,7 +744,10 @@ class ClearingEngine:
         if m.capacity == "faq_signed":
             ru[m.rBx] = self.bess_pmax  # Eq. (8f)
         if m.soc is not None:  # Eq. (24)-(27)
-            for row, v in ((m.rSu, soc.up), (m.rSd, soc.dis), (m.rSc, soc.chg)):
+            rows_ = [(m.rSu, soc.up), (m.rSd, soc.dis), (m.rSc, soc.chg)]
+            if m.rSdn is not None:
+                rows_.append((m.rSdn, soc.down))
+            for row, v in rows_:
                 if not (np.isfinite(v) or v == np.inf) or v < 0:
                     raise EngineError(f"SOC cap must be >= 0 or inf, got {v}")
                 ru[row] = v if np.isfinite(v) else m.inf
@@ -908,6 +970,8 @@ def _taker_faq(bess: BessOffer, prices: Mapping[str, float], tie: str, pmax: flo
       min(pmax + charge, soc.up (+ charge if net)) by decreasing margin.
     """
     caps = soc or SocCaps()
+    if np.isfinite(caps.down):
+        return _taker_faq_lp(bess, prices, tie, pmax, caps)
     lam = float(prices["E"])
     dis, chg = bess.discharge, bess.charge
     order = {"dis": 0, "R": 1, "C": 2, "P": 3}
@@ -949,6 +1013,65 @@ def _taker_faq(bess: BessOffer, prices: Mapping[str, float], tie: str, pmax: flo
 
     best_s, best = side("dis")
     if any(_in_money(np.array(m), tie) for m, _, _ in chg_items):
+        s_c, o_c = side("chg")
+        if s_c > best_s + 1e-9:
+            best = o_c
+    return TakerResult(best["dis"], best["chg"], {k: best[k] for k in RES})
+
+
+def _taker_faq_lp(bess: BessOffer, prices: Mapping[str, float], tie: str, pmax: float,
+                  caps: SocCaps) -> TakerResult:
+    """:func:`_taker_faq` with the down-side Regulation row (27d), whose discharge term breaks
+    the greedy argument: each direction is a small LP (maximise sum margin x MW over the
+    in-the-money bands under (7f)-(8f), (24)-(27) and (27d)); the larger surplus wins (ties:
+    discharge side)."""
+    import highspy
+
+    lam = float(prices["E"])
+    dis, chg = bess.discharge, bess.charge
+    bands = [("dis", j, lam - p, q) for j, (p, q) in enumerate(dis)]
+    bands += [("chg", j, p - lam, q) for j, (p, q) in enumerate(chg)]
+    bands += [(k, j, float(prices[k]) - p, q) for k in RES for j, (p, q) in enumerate(bess.reserve(k))]
+
+    def side(direction: str):
+        n = len(bands)
+        out = {"dis": np.zeros(len(dis)), "chg": np.zeros(len(chg)),
+               **{k: np.zeros(len(bess.reserve(k))) for k in RES}}
+        if n == 0:
+            return 0.0, out
+        ub = np.array([q if (_in_money(np.array(m), tie) and kind != ("chg" if direction == "dis" else "dis"))
+                       else 0.0 for kind, _, m, q in bands], float)
+        cost = -np.array([m for _, _, m, _ in bands], float)
+        coef = {  # rows: signed (7f), d <= pmax, g <= pmax, up (24)-(26), d <= dis, g <= chg, down (27d)
+            "dis": (1.0, 1.0, 0.0, 1.0, 1.0, 0.0, -1.0 / caps.rte),
+            "chg": (-1.0, 0.0, 1.0, -1.0 if caps.net else 0.0, 0.0, 1.0, 1.0),
+            "P": (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
+            "C": (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
+            "R": (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0),
+        }
+        rhs = np.array([pmax, pmax, pmax, caps.up, caps.dis, caps.chg, caps.down], float)
+        A = np.array([coef[kind] for kind, _, _, _ in bands], float).T  # (7, n)
+        h = _new_highs()
+        h.setOptionValue("output_flag", False)
+        h.setOptionValue("threads", 1)
+        h.setOptionValue("random_seed", 0)
+        inf = highspy.kHighsInf
+        h.addVars(n, np.zeros(n), ub)
+        h.changeColsCost(n, np.arange(n, dtype=np.int32), cost)
+        for i in range(A.shape[0]):
+            nz = np.flatnonzero(A[i])
+            h.addRow(-inf, float(min(rhs[i], 1e30)) if np.isfinite(rhs[i]) else inf, len(nz),
+                     nz.astype(np.int32), A[i, nz])
+        h.run()
+        if h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+            raise EngineError("price-taker LP not optimal")
+        x = np.asarray(h.getSolution().col_value)
+        for (kind, j, _, _), v in zip(bands, x):
+            out[kind][j] = max(float(v), 0.0)
+        return float(-cost @ x), out
+
+    best_s, best = side("dis")
+    if any(_in_money(np.array(p - lam), tie) for p, _ in chg):
         s_c, o_c = side("chg")
         if s_c > best_s + 1e-9:
             best = o_c

@@ -113,6 +113,7 @@ pre-FAQ engine and every earlier number reproduce exactly (Regulation only, Octo
 | BESS capacity rows | Q11, Q12 | `engine_capacity` | `physical` (Eq. (7)-(8)); `faq_signed`: discharge − charge + P + C + R <= 100, each direction <= 100, one direction only |
 | SOC limits the schedule | Q8, Q9 | `engine_soc` | `none`; `faq`: caps (24)-(27) from the SOC at the period start, SOC carried from the cleared schedule (29) |
 | form of the upward cap | Q8 | `engine_soc_form` | `strict` (× η_d), `no_eta` (Q8's "before discharge efficiency"), `net` (a charge offsets, Q11) |
+| two-sided Regulation | Q8 (not excluded), RC390 D.19A.4 | `engine_reg_down` | `false`; `true` (reading `faq_2s`): also η_c (charge + R) − discharge / η_d <= (95 − SOC) / h, Eq. (27d) |
 | where the caps act | Q9 | `engine_soc_where` | `in_lp` (LP rows, prices reflect them); `post` (cut after clearing, settle at the cleared prices) |
 | order of the `post` cut | Q9 | `engine_soc_cut` | `pro_rata`, `energy_first`, `as_first` |
 | ties | Q16 | `engine_tie` | `lp`; `strict`: a BESS band at exactly the price does not clear, the period is re-cleared |
@@ -120,7 +121,8 @@ pre-FAQ engine and every earlier number reproduce exactly (Regulation only, Octo
 | settlement | Q4 | — | unchanged: π_E (dis − chg) h + Σ π_k MW_k h on the final quantities (30) |
 | price bounds | Q14 | `validate --faq` | offer prices in [0, 4500] S$/MWh; our prices (0.01, 3000) comply |
 
-`engine.faq_config(cfg)` (CLI `--engine faq`) turns on `faq_signed`, `faq` and `strict`
+`engine.faq_config(cfg, two_sided=True)` (CLI `--engine faq_2s`) adds the down-side Regulation
+row; `evaluate --engine faq_both` reports both readings. `engine.faq_config(cfg)` (CLI `--engine faq`) turns on `faq_signed`, `faq` and `strict`
 ties and keeps the form, placement and cut order of the config (default: `strict`,
 `in_lp`, `pro_rata`, the **reference variant**). In maker mode with `in_lp`, the LP decides
 what to cut when the cap binds; it keeps the energy (which displaces dearer generation) and

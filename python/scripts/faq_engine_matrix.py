@@ -54,12 +54,16 @@ from bessbid.evaluate import compare_engines, perfect_foresight_plan  # noqa: E4
 from bessbid.periods import month_slots  # noqa: E402
 
 SQ = math.sqrt(0.85)
-HOLD_TARGETS = (60, 70, 80, 90, 95)
+#: SOC levels of the hold probes; 53.65 = (95 + 5 eta^2) / (1 + eta^2), the SOC at which the
+#: up row and the two-sided down row allow the same Regulation (89.7 MW)
+HOLD_TARGETS = (53.65, 60, 70, 80, 90, 95)
 
 
 def variants(cfg: Config) -> dict[str, Config]:
-    """Engine variants: the old engine, the FAQ capacity rows alone, and the SOC variants."""
-    f = faq_config(cfg)
+    """Engine variants: the old engine, the FAQ capacity rows alone, the one-sided SOC variants
+    and (suffix ``_2s``) the same with two-sided Regulation (``engine_reg_down``)."""
+    f = faq_config(cfg, two_sided=False)
+    f2 = faq_config(cfg, two_sided=True)
     return {
         "old": cfg,
         "cap_only": f.replace(engine_soc="none"),
@@ -71,6 +75,12 @@ def variants(cfg: Config) -> dict[str, Config]:
         "strict_post_as_first": f.replace(engine_soc_where="post", engine_soc_cut="as_first"),
         "no_eta_post_pro_rata": f.replace(engine_soc_form="no_eta", engine_soc_where="post"),
         "net_post_pro_rata": f.replace(engine_soc_form="net", engine_soc_where="post"),
+        "strict_in_lp_2s": f2,
+        "no_eta_in_lp_2s": f2.replace(engine_soc_form="no_eta"),
+        "net_in_lp_2s": f2.replace(engine_soc_form="net"),
+        "strict_post_pro_rata_2s": f2.replace(engine_soc_where="post", engine_soc_cut="pro_rata"),
+        "strict_post_energy_first_2s": f2.replace(engine_soc_where="post", engine_soc_cut="energy_first"),
+        "strict_post_as_first_2s": f2.replace(engine_soc_where="post", engine_soc_cut="as_first"),
     }
 
 
@@ -187,8 +197,8 @@ def cmd_matrix(a) -> int:
         tables["reg100"] = {m: to_table([regulation_only(s.date, s.period, cfg) for s in month_slots(m)])
                             for m in a.month}
         for x in HOLD_TARGETS:
-            tables[f"hold{x}"] = {m: hold_table(m, x, cfg) for m in a.month}
-            tables[f"hold{x}_c"] = {m: hold_table(m, x, cfg, contingency=True) for m in a.month}
+            tables[f"hold{x:g}"] = {m: hold_table(m, x, cfg) for m in a.month}
+            tables[f"hold{x:g}_c"] = {m: hold_table(m, x, cfg, contingency=True) for m in a.month}
     for name in list(tables):
         if name == "default" or name.startswith("band"):
             tables[f"{name}_r100c"] = {m: r100c_table(t, cfg) for m, t in tables[name].items()}
@@ -289,7 +299,7 @@ def cmd_november(a) -> int:
     tables = {"workbook": {a.month: read_back(a.bids)},
               "reg100": {a.month: to_table([regulation_only(s.date, s.period, cfg) for s in month_slots(a.month)])}}
     for x in HOLD_TARGETS:
-        tables[f"hold{x}"] = {a.month: hold_table(a.month, x, cfg)}
+        tables[f"hold{x:g}"] = {a.month: hold_table(a.month, x, cfg)}
     for spec in a.tables or ():  # name=path.parquet (a planned bid table of the month)
         name, path = spec.split("=", 1)
         tables[name] = {a.month: pd.read_parquet(path)}

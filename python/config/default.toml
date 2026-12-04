@@ -80,6 +80,9 @@ engine_soc_form = "strict"       # "strict" (x eta_d), "no_eta" (FAQ Q8 example)
 engine_soc_where = "in_lp"       # "in_lp" (rows of the clearing LP) or "post" (cut after clearing)
 engine_soc_cut = "pro_rata"      # "post" cut order: "pro_rata", "energy_first" or "as_first"
 engine_tie = "lp"                # maker ties: "lp" (marginal band may clear) or "strict" (FAQ Q16)
+# Two-sided Regulation (needs engine_soc = "faq"; `--engine faq_2s`): Regulation is also limited by
+# the headroom below 95 %, eta_c (charge + R) - discharge / eta_d <= (95 - SOC) / h (Eq. (27d)).
+engine_reg_down = false
 
 [run]
 month = "2026-11"                         # month to bid (YYYY-MM); --month overrides

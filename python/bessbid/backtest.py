@@ -99,13 +99,16 @@ _TOL = 1e-6
 
 def engine_label(cfg: Config) -> str:
     """Short name of the evaluation engine a Config selects: ``old`` (the pre-FAQ defaults),
-    or e.g. ``faq_signed+soc:strict/in_lp+tie:strict`` (``/post:pro_rata`` for post cuts)."""
+    or e.g. ``faq_signed+soc:strict/in_lp+tie:strict`` (``/post:pro_rata`` for post cuts;
+    ``+reg2s`` with the down-side Regulation row, ``engine_reg_down``)."""
     parts = []
     if cfg.engine_capacity != "physical":
         parts.append(cfg.engine_capacity)
     if cfg.engine_soc == "faq":
         w = cfg.engine_soc_where + (":" + cfg.engine_soc_cut if cfg.engine_soc_where == "post" else "")
         parts.append(f"soc:{cfg.engine_soc_form}/{w}")
+        if cfg.engine_reg_down:
+            parts.append("reg2s")
     if cfg.engine_tie != "lp":
         parts.append(f"tie:{cfg.engine_tie}")
     return "+".join(parts) or "old"
@@ -352,18 +355,19 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
 
     def faq_award(off: BessOffer, i: int, soc_now: float):
         """Eq. (24)-(28): awards under the SOC caps, and the MW they cut per product."""
-        caps = soc_caps(soc_now, cfg, conv, cfg.engine_soc_form)
+        caps = soc_caps(soc_now, cfg, conv, cfg.engine_soc_form, reg_down=cfg.engine_reg_down)
         cols["cap_up"][i], cols["cap_dis"][i], cols["cap_chg"][i] = caps.up, caps.dis, caps.chg
         o_res = sum(q for k in "PCR" for _, q in off.reserve(k))
         o_dis = sum(q for _, q in off.discharge)
         o_chg = sum(q for _, q in off.charge)
+        o_reg = sum(q for _, q in off.reserve("R"))
         if cfg.engine_soc_where == "post":
             pr, aw0, res = award_of(off, i)
             aw = soc_cut(aw0, caps, cfg.engine_soc_cut, cfg.power_mw, cfg.engine_capacity)
         else:
             pr, aw, res = award_of(off, i, caps)
             aw0 = aw
-            if caps.binds(o_dis, o_chg, o_res):  # reference: the same period without the caps
+            if caps.binds(o_dis, o_chg, o_res, reg=o_reg):  # reference: the same period without the caps
                 if mode == "taker":
                     aw0 = award_of(off, i)[1]
                 else:

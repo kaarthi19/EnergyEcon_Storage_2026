@@ -283,11 +283,13 @@ def _engine_args(p) -> None:
     """--engine and the FAQ variant flags shared by ``backtest`` and ``evaluate``."""
     from .config import ENGINE_SOC_CUTS, ENGINE_SOC_FORMS, ENGINE_SOC_WHERE
 
-    p.add_argument("--engine", choices=["config", "old", "faq"], default="config",
+    p.add_argument("--engine", choices=["config", "old", "faq", "faq_2s", "faq_both"], default="config",
                    help="config (default): the engine_* keys of --config (defaults: the pre-FAQ engine, "
                         "which reproduces earlier numbers); old: the pre-FAQ engine whatever the config "
                         "says; faq: EMA's FAQ rules of 4 Dec 2026 (signed capacity rows, SOC-limited "
-                        "scheduling, strict ties; FAQ Q7: use --convention sqrt)")
+                        "scheduling, strict ties; FAQ Q7: use --convention sqrt); faq_2s: the same with "
+                        "Regulation also limited on the charge side (engine_reg_down); faq_both: evaluate "
+                        "reports both readings")
     p.add_argument("--soc-form", choices=ENGINE_SOC_FORMS, default=None, help="FAQ SOC cap form (default: config)")
     p.add_argument("--soc-where", choices=ENGINE_SOC_WHERE, default=None, help="FAQ SOC caps in the LP or after it")
     p.add_argument("--soc-cut", choices=ENGINE_SOC_CUTS, default=None, help="order of the 'post' cuts")
@@ -302,9 +304,12 @@ def _engine_cfg(cfg, args):
 
     if args.engine == "old":
         d = Config()
-        out = cfg.replace(engine_capacity=d.engine_capacity, engine_soc=d.engine_soc, engine_tie=d.engine_tie)
-    elif args.engine == "faq":
-        out = faq_config(cfg)
+        out = cfg.replace(engine_capacity=d.engine_capacity, engine_soc=d.engine_soc, engine_tie=d.engine_tie,
+                          engine_reg_down=False)
+    elif args.engine in ("faq", "faq_both"):
+        out = faq_config(cfg, two_sided=False)
+    elif args.engine == "faq_2s":
+        out = faq_config(cfg, two_sided=True)
     else:
         out = cfg
     ch = {k: v for k, v in (("engine_soc_form", args.soc_form), ("engine_soc_where", args.soc_where),
@@ -399,6 +404,8 @@ def cmd_evaluate(args) -> int:
 
     ecfg = _engine_cfg(cfg, args)
     engine_cfg = ecfg if engine_label(ecfg) != "old" else None
+    if args.engine == "faq_both":
+        engine_cfg = [ecfg, ecfg.replace(engine_reg_down=True)]
     res, plans = evaluate(ds, cfg, months=args.month, params=params, perfect_foresight=caps,
                           progress=lambda msg: print(msg, flush=True), soc_policy=args.soc_policy,
                           engine_cfg=engine_cfg)

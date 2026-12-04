@@ -116,11 +116,11 @@ python -m bessbid generate --data-dir D --work-dir W --out W/submission.xlsx \
 python -m bessbid validate W/submission.xlsx [--month 2026-11] [--config FILE.toml] [--faq]
 python -m bessbid inspect --data-dir D --work-dir W        # find and load the data, print a summary
 python -m bessbid evaluate --data-dir D --work-dir W [--month 2026-08 ...] [--no-pf] [--config FILE.toml] \
-    [--soc-policy none|clip|reject] [--engine config|old|faq] [--soc-form F] [--soc-where W] [--soc-cut C]
+    [--soc-policy none|clip|reject] [--engine config|old|faq|faq_2s|faq_both] [--soc-form F] [--soc-where W] [--soc-cut C]
 python -m bessbid backtest --data-dir D --work-dir W (--bids X.xlsx | --strategy NAME) \
     [--month 2026-10 ...] [--mode maker|taker|both] [--convention sqrt|charge|discharge|all] \
     [--soc-policy none|clip|reject] [--tie strict|inclusive] [--config FILE.toml] \
-    [--engine config|old|faq] [--soc-form strict|no_eta|net] [--soc-where in_lp|post] \
+    [--engine config|old|faq|faq_2s] [--soc-form strict|no_eta|net] [--soc-where in_lp|post] \
     [--soc-cut pro_rata|energy_first|as_first]
 python -m bessbid.forecast --data-dir D --work-dir W --month 2026-11   # a month of forecasts
 ```
@@ -246,7 +246,7 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
   | `bess_ramp_mw` | 42.0 | largest change of the energy schedule per period (0 = no limit) |
   | `gate_closure_min` | 65 | information cut: data for period T must be available by T - 65 min |
   | `engine_capacity`, `engine_soc` | `"physical"`, `"none"` | evaluation engine only: `"faq_signed"` = discharge − charge + P + C + R <= 100, one direction (FAQ Q11/Q12); `"faq"` = scheduled MW limited by the SOC at the period start (FAQ Q8/Q9) |
-  | `engine_soc_form`, `engine_soc_where`, `engine_soc_cut`, `engine_tie` | `"strict"`, `"in_lp"`, `"pro_rata"`, `"lp"` | the FAQ engine's variants: cap form `strict` / `no_eta` / `net`, caps in the LP or cut afterwards (`post`, cut order), strict ties (FAQ Q16) |
+  | `engine_soc_form`, `engine_soc_where`, `engine_soc_cut`, `engine_tie`, `engine_reg_down` | `"strict"`, `"in_lp"`, `"pro_rata"`, `"lp"`, `false` | the FAQ engine's variants: cap form `strict` / `no_eta` / `net`, caps in the LP or cut afterwards (`post`, cut order), strict ties (FAQ Q16), two-sided Regulation (reading `faq_2s`, Eq. (27d)) |
   | `stack_pub_rule` | `"ts_plus_28d"` | an offer-stack row is published at its corrected period time + 28 days (EMA's notice of 4 Dec 2026), so it is usable for T iff ts + 28 d <= T - 65 min; `"column"` (the file's `assumed_publication_time_sgt`, 8 h later) is the pre-notice conservative reading |
   | `[strategy.full] charge_cap_mw`, `discharge_cap_mw`, `event_discharge_cap_mw` | 50, 50, 100 | size caps of the energy actions (MW) |
   | `[strategy.full] guard_margin_mw`, `guard_price` | 300, 400 | charging bans and the lead-2 h charge guard |

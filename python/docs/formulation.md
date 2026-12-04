@@ -152,6 +152,28 @@ SOC inside the limits:
 At S_t = 50 MWh, U_t = 45 × 0.922 / 0.5 = 83.0 MW, so 100 MW of Regulation alone is cut to
 83.0 MW; the full 100 MW needs S_t ≥ S_min + 100 h / η_d = 59.2 MWh (`no_eta`: 55 MWh).
 
+**Two-sided Regulation** (`engine_reg_down = true`, the reading `faq_2s`). The FAQ lists
+Regulation with the upward products only (Q8), but the market rules limit Regulation on both
+sides (RC390 D.19A.4). Under this reading Regulation must also be deliverable downwards from
+the headroom below S_max, in addition to the upward row of the chosen form:
+
+    η_c (g + β_R) − d / η_d ≤ (S_max − S_t) / h                                          (27d)
+
+The engine divides (27d) by η_c, so it is g + β_R − d / (η_c η_d) ≤ (S_max − S_t) / (η_c h),
+the same right-hand side as the charge row (27). A discharge relaxes (27d), a charge
+tightens it. With Regulation alone, the two rows give β_R ≤ min(U_t, (S_max − S_t)/(η_c h)),
+which is largest at
+
+    S* = (S_max + S_min η²) / (1 + η²) = 53.65 MWh   (η = η_c = η_d = √0.85),            (27e)
+
+where both rows allow 89.7 MW. At S_t = 60 MWh the down row allows 75.9 MW, at 50 MWh the
+up row binds (83.0 MW). In `post` mode (28d) follows (28): if g′ + β_R exceeds
+(S_max − S_t)/(η_c h) + d′/(η_c η_d), the excess is removed from the charge and Regulation in
+the same order (`pro_rata`: both in proportion; `energy_first`: the charge first;
+`as_first`: Regulation first), and the reserves are then cut pro rata if the smaller charge
+tightens (7f) or (26). The price taker with (27d) solves one small LP per direction, since
+the discharge term breaks the greedy order.
+
 *Where the rows act* (`engine_soc_where`): `in_lp` adds (24)–(27) to the clearing LP, so the
 prices reflect the cut (our cut Regulation is replaced by the next generator offer). `post`
 clears without them, then cuts the BESS awards and settles them at the cleared prices:

@@ -178,6 +178,10 @@ class Config:
     engine_soc_cut: str = "pro_rata"
     #: See :data:`ENGINE_TIES`.
     engine_tie: str = "lp"
+    #: Two-sided Regulation (with ``engine_soc='faq'``): Regulation also needs headroom below
+    #: SOC_max, eta_c (charge + R) - discharge / eta_d <= (SOC_max - SOC) / h (the down-side
+    #: reading, cf. RC390 D.19A.4), in addition to the upward row of ``engine_soc_form``.
+    engine_reg_down: bool = False
 
     # ---- Run ---------------------------------------------------------------------------
     month: str = "2026-11"
@@ -195,6 +199,8 @@ class Config:
                               ("engine_soc_cut", ENGINE_SOC_CUTS), ("engine_tie", ENGINE_TIES)):
             if getattr(self, name) not in allowed:
                 errs.append(f"{name} must be one of {allowed}, got {getattr(self, name)!r}")
+        if self.engine_reg_down and self.engine_soc != "faq":
+            errs.append("engine_reg_down needs engine_soc = 'faq'")
         if not 0 <= self.soc_min_frac < self.soc_max_frac <= 1:
             errs.append("need 0 <= soc_min_frac < soc_max_frac <= 1")
         if not self.soc_min_frac <= self.initial_soc_frac <= self.soc_max_frac:

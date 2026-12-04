@@ -315,3 +315,104 @@ def test_validator_faq_price_bounds():
     tbl2.loc[0, ["price_1", "quantity_1", "price_2", "quantity_2"]] = [50.0, 10.0, 60.0, -10.0]
     codes = {v.code for v in validate_table(tbl2, cfg, faq=True)}
     assert "charge_below_discharge" in codes
+
+
+# ---- two-sided Regulation (engine_reg_down, the 'faq_2s' reading) -----------------------------
+
+FAQ2 = faq_config(CFG, two_sided=True)
+S_STAR = (95 + 5 * 0.85) / (1 + 0.85)  # the SOC at which both rows give the same Regulation
+
+
+def _reg_limit(soc: float) -> float:
+    """Regulation alone (no energy) allowed by both rows, by hand: min(up, down)."""
+    up = (soc - 5) * SQ / 0.5
+    down = (95 - soc) / (SQ * 0.5)
+    return min(up, down, 100.0)
+
+
+def test_two_sided_caps_by_hand():
+    assert engine_label(FAQ2) == "faq_signed+soc:strict/in_lp+reg2s+tie:strict"
+    assert faq_config(FAQ2).engine_reg_down and not faq_config(FAQ2, two_sided=False).engine_reg_down
+    with pytest.raises(ValueError, match="engine_reg_down"):
+        Config(engine_reg_down=True)
+    assert S_STAR == pytest.approx(53.65, abs=0.005)
+    c = soc_caps(S_STAR, CFG, CONV, reg_down=True)
+    assert c.up == pytest.approx(89.7, abs=0.05) and c.down == pytest.approx(89.7, abs=0.05)
+    assert c.down == c.chg and c.rte == pytest.approx(0.85)
+    assert soc_caps(60.0, CFG, CONV, reg_down=True).down == pytest.approx(75.9, abs=0.05)
+    assert soc_caps(60.0, CFG, CONV).down == np.inf
+    assert _reg_limit(50.0) == pytest.approx(83.0, abs=0.05)  # the up row binds at 50 MWh
+    # binds(): a 100 MW Regulation offer at 60 MWh exceeds only the down row
+    c60 = soc_caps(60.0, CFG, CONV, reg_down=True)
+    assert c60.binds(0.0, 0.0, 100.0, reg=100.0) and not c60.binds(0.0, 0.0, 100.0)
+
+
+@pytest.mark.parametrize("soc,exp", [(S_STAR, 89.7), (60.0, 75.9), (50.0, 83.0)])
+def test_two_sided_regulation_maker_and_taker(soc, exp):
+    rng = np.random.default_rng(21)
+    st = rand_stack(rng)
+    nd = demand_for(st, 0.6)
+    off = BessOffer(regulation=((0.01, 100.0),))
+    caps = soc_caps(soc, CFG, CONV, reg_down=True)
+    r = ClearingEngine(FAQ2).clear(st, nd, REQ, None, off, soc=caps)
+    assert r.bess_award("R") == pytest.approx(exp, abs=0.05)
+    assert r.bess_award("R") == pytest.approx(_reg_limit(soc))
+    a = price_taker_clear(off, dict(E=100.0, P=5.0, C=20.0, R=50.0), capacity="faq_signed", soc=caps).awards
+    assert a["R"] == pytest.approx(_reg_limit(soc))
+
+
+def test_two_sided_charge_and_discharge_terms():
+    pr = dict(E=100.0, P=5.0, C=20.0, R=50.0)
+    caps = soc_caps(60.0, CFG, CONV, reg_down=True)  # down = 75.9 MW
+    # charging 40 MW uses 40 MW of the down room: Regulation <= 35.9, Contingency fills the rest
+    off = BessOffer(energy=((3000.0, -40.0),), **_reserves())
+    a = price_taker_clear(off, pr, capacity="faq_signed", soc=caps).awards
+    assert a["chg"] == pytest.approx(40.0) and a["R"] == pytest.approx(caps.down - 40.0)
+    assert a["R"] + a["C"] == pytest.approx(caps.up)  # the strict up row still holds
+    # discharging 30 MW frees 30 / 0.85 MW of down room, but the signed row takes 30 MW
+    off = BessOffer(energy=((0.01, 30.0),), regulation=((0.01, 100.0),))
+    a = price_taker_clear(off, dict(E=300.0, P=5.0, C=20.0, R=50.0), capacity="faq_signed", soc=caps).awards
+    assert a["dis"] == pytest.approx(30.0) and a["R"] == pytest.approx(70.0)
+    # the same in the LP
+    rng = np.random.default_rng(22)
+    st = rand_stack(rng)
+    nd = demand_for(st, 0.6)
+    r = ClearingEngine(FAQ2).clear(st, nd, REQ, None, BessOffer(energy=((3000.0, -40.0),), **_reserves()), soc=caps)
+    assert r.chg == pytest.approx(40.0) and r.bess_award("R") == pytest.approx(caps.down - 40.0)
+    # one-sided engine on the same offer: Regulation keeps its 100 MW (the up cap is 101.4)
+    r1 = ClearingEngine(FAQ).clear(st, nd, REQ, None, BessOffer(energy=((3000.0, -40.0),), **_reserves()),
+                                   soc=soc_caps(60.0, CFG, CONV))
+    assert r1.bess_award("R") == pytest.approx(100.0)
+
+
+def test_two_sided_post_cut_orders():
+    caps = SocCaps(up=150.0, chg=60.0, down=60.0, rte=0.85)
+    aw = {"dis": 0.0, "chg": 40.0, "P": 0.0, "C": 0.0, "R": 40.0}  # charge + R = 80 > 60
+    a = soc_cut(aw, caps, "as_first")
+    assert (a["chg"], a["R"]) == pytest.approx((40.0, 20.0))
+    a = soc_cut(aw, caps, "energy_first")
+    assert (a["chg"], a["R"]) == pytest.approx((20.0, 40.0))
+    a = soc_cut(aw, caps, "pro_rata")
+    assert (a["chg"], a["R"]) == pytest.approx((30.0, 30.0))
+    # a discharge relaxes the down row by dis / rte
+    aw = {"dis": 17.0, "chg": 0.0, "P": 0.0, "C": 0.0, "R": 80.0}
+    assert soc_cut(aw, caps, "as_first")["R"] == pytest.approx(80.0)
+    assert soc_cut(aw, SocCaps(up=150.0, down=50.0, rte=0.85), "as_first")["R"] == pytest.approx(70.0)
+
+
+@pytest.mark.parametrize("mode", ["maker", "taker"])
+def test_two_sided_backtest_hold_60(md, mode):
+    # charge to 60 MWh in period 1, then Regulation 100: cut to 75.9 MW under faq_2s, never under faq
+    need = round(10 / (SQ * 0.5), 1)
+    def fn(d, p):
+        if p == 1:
+            return make_period_bid(d, p, CFG, energy=[(3000.0, -need)], regulation=[(0.01, 100 - need)])
+        return regulation_only(d, p, CFG)
+    tbl = table(fn)
+    r1 = simulate(tbl, data=md, mode=mode, start=START, days=1, cfg=FAQ, convention="sqrt")
+    r2 = simulate(tbl, data=md, mode=mode, start=START, days=1, cfg=FAQ2, convention="sqrt")
+    s = 50 + 0.5 * SQ * need
+    assert r1.frame["aw_R"].iloc[5] == pytest.approx(100.0) and r1.summary["cut_periods"] == 0
+    assert r2.frame["aw_R"].iloc[5] == pytest.approx((95 - s) / (SQ * 0.5))
+    assert r2.frame["cut_R"].iloc[5] == pytest.approx(100 - (95 - s) / (SQ * 0.5))
+    assert r2.summary["engine"].endswith("reg2s+tie:strict")

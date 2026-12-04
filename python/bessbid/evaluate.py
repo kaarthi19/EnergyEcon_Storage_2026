@@ -156,8 +156,9 @@ def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTH
     The Regulation-only baseline offers the full rating, or, when ``params`` caps Regulation
     by the sustainability rule (``regulation_soc_rule``), the MW the initial SOC sustains.
 
-    ``engine_cfg``: a Config whose ``engine_*`` keys select a second evaluation engine (e.g.
-    :func:`bessbid.engine.faq_config`); every policy is then also settled under it, with the
+    ``engine_cfg``: a Config (or a list of them) whose ``engine_*`` keys select further
+    evaluation engines (e.g. :func:`bessbid.engine.faq_config`, and ``faq_config(cfg,
+    two_sided=True)`` for the 'faq_2s' reading); every policy is then also settled under each, with the
     sqrt convention only and ``soc_policy`` 'none' (the FAQ engine limits the schedule
     itself). Planning always uses ``cfg``."""
     from .infoset import InfoSet
@@ -168,8 +169,12 @@ def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTH
     md = data or MarketData.from_dataset(ds, start=cfg.stack_fit_start)
     eng = ClearingEngine(cfg)
     extra = []
-    if engine_cfg is not None and engine_label(engine_cfg) != engine_label(cfg):
-        extra.append((engine_cfg, ClearingEngine(engine_cfg)))
+    ecfgs = [] if engine_cfg is None else ([engine_cfg] if isinstance(engine_cfg, Config) else list(engine_cfg))
+    seen = {engine_label(cfg)}
+    for ec in ecfgs:
+        if engine_label(ec) not in seen:
+            seen.add(engine_label(ec))
+            extra.append((ec, ClearingEngine(ec)))
     rows, plans = [], {}
     for m in months:
         mcfg = cfg.replace(month=m)
@@ -261,7 +266,8 @@ def compare_engines(tables, data: MarketData, cfg: Config, variants, modes: Sequ
     plus ``ALL`` rows per (policy, variant, mode) with sums and ``revenue_per_30d``. With
     ``baseline`` (a policy name) ``uplift_per_30d`` compares each policy with it under the same
     variant and mode."""
-    keys = ("engine_capacity", "engine_soc", "engine_soc_form", "engine_soc_where", "engine_soc_cut", "engine_tie")
+    keys = ("engine_capacity", "engine_soc", "engine_soc_form", "engine_soc_where", "engine_soc_cut", "engine_tie",
+            "engine_reg_down")
     rows = []
     for vname, vc in variants.items():
         ecfg = cfg.replace(**{k: getattr(vc, k) for k in keys})
