@@ -396,7 +396,7 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
                 cols["rej_dis"][i], cols["rej_chg"][i] = aw["dis"], aw["chg"]
                 pr, aw, res = award_of(_no_energy(off), i)
                 d_soc = h * (ec * aw["chg"] - aw["dis"] / ed)
-        soc = soc + d_soc
+        soc = soc + d_soc  # Eq. (14); under the FAQ engine Eq. (29) on the final awards
         cols["soc_end"][i] = soc
         cols["breach_mwh"][i] = float(_breach(np.array([soc]), cfg)[0])
         for k in "EPCR":
@@ -424,7 +424,7 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
         f["aw_" + k] = cols["aw_" + k]
     for k in ("off_dis", "off_chg", "off_P", "off_C", "off_R"):
         f[k] = cols[k]
-    f["rev_E"] = f["E"] * f["net"] * h
+    f["rev_E"] = f["E"] * f["net"] * h  # Eq. (30), FAQ Q4: settled on the final scheduled MW
     for k in "PCR":
         f["rev_" + k] = f[k] * f["aw_" + k] * h
     f["rev"] = f[["rev_E", "rev_P", "rev_C", "rev_R"]].sum(axis=1)
@@ -520,6 +520,9 @@ def run_months(bids_for_month, data: MarketData, months: Sequence[str] = PSEUDO_
         for k in ("revenue", "rev_E", "rev_P", "rev_C", "rev_R", "dis_mwh", "chg_mwh", "breach_periods",
                   "clipped_periods", "clipped_mwh", "rejected_periods", "runtime_s"):
             d[k] = g[k].sum()
+        for k in ("cut_mw", "cut_periods", "cut_dis_mw", "cut_chg_mw", "cut_P_mw", "cut_C_mw", "cut_R_mw"):
+            if k in g:
+                d[k] = g[k].sum()
         d["revenue_per_30d"] = d["revenue"] / d["days"] * 30.0
         agg.append(d)
     return pd.concat([out, pd.DataFrame(agg)], ignore_index=True)
