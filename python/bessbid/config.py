@@ -35,6 +35,12 @@ __all__ = [
     "CAPACITY_RULES",
     "STACK_PUB_RULES",
     "STRATEGY_TABLE",
+    "ENGINE_CAPACITY_RULES",
+    "ENGINE_SOC_RULES",
+    "ENGINE_SOC_FORMS",
+    "ENGINE_SOC_WHERE",
+    "ENGINE_SOC_CUTS",
+    "ENGINE_TIES",
 ]
 
 #: Reserved config-file table holding per-strategy parameters (``[strategy.full]``).
@@ -56,6 +62,32 @@ CAPACITY_RULES = ("strict", "max_side", "physical")
 #: the conservative reading used before that notice (8 h later than ``ts_plus_28d``).
 #: ``latest``: the later of the two (equal to ``column`` on the EMA files).
 STACK_PUB_RULES = ("ts_plus_28d", "column", "latest")
+
+#: BESS rows of the clearing replica (engine, backtest, planner values; docs/formulation.md).
+#: ``physical`` (default, the pre-FAQ engine): discharge + P + C + R <= P_max and
+#: charge + R <= P_max (Eq. (7)-(8)).
+#: ``faq_signed`` (EMA FAQ Q11/Q12): discharge - charge + P + C + R <= P_max, discharge <= P_max,
+#: charge <= P_max, and only one of charge/discharge is scheduled (Eq. (7f)-(8f)).
+ENGINE_CAPACITY_RULES = ("physical", "faq_signed")
+#: SOC-limited scheduling in the backtest (EMA FAQ Q8/Q9): ``none`` (default, the pre-FAQ
+#: evaluator) or ``faq`` (scheduled MW limited by the SOC at the start of each period).
+ENGINE_SOC_RULES = ("none", "faq")
+#: Form of the upward SOC cap (Eq. (24)-(26)): ``strict`` = discharge + P + C + R <=
+#: (SOC - SOC_min) * eta_d / h; ``no_eta`` = the same without eta_d (FAQ Q8's example is
+#: "before accounting for discharge efficiency"); ``net`` = max(0, discharge - charge + P + C
+#: + R) <= (SOC - SOC_min) * eta_d / h (reducing a charge needs no stored energy, FAQ Q11).
+ENGINE_SOC_FORMS = ("strict", "no_eta", "net")
+#: Where the SOC caps act: ``in_lp`` (rows of the clearing LP, so prices reflect them) or
+#: ``post`` (clear without them, then cut the BESS awards and settle at the cleared prices).
+ENGINE_SOC_WHERE = ("in_lp", "post")
+#: Order of the ``post`` cuts: ``pro_rata`` (discharge and every reserve in proportion),
+#: ``energy_first`` (discharge first, then reserves pro rata), ``as_first`` (reserves pro
+#: rata first, then discharge).
+ENGINE_SOC_CUTS = ("pro_rata", "energy_first", "as_first")
+#: Maker-mode ties: ``lp`` (default: the LP may clear a BESS band at exactly the clearing price
+#: as the marginal band) or ``strict`` (FAQ Q16: a band at exactly the clearing price is not
+#: cleared; it is removed and the period re-cleared).
+ENGINE_TIES = ("lp", "strict")
 
 
 def _default_conventions(rte: float = 0.85) -> tuple[tuple[float, float], ...]:
@@ -133,6 +165,20 @@ class Config:
     #: replicated engine (0.42 x 100 MW per period). 0 = no limit.
     bess_ramp_mw: float = 42.0
 
+    # ---- Evaluation engine (EMA FAQ of 4 Dec 2026; defaults = the pre-FAQ engine) -------
+    #: See :data:`ENGINE_CAPACITY_RULES`.
+    engine_capacity: str = "physical"
+    #: See :data:`ENGINE_SOC_RULES`.
+    engine_soc: str = "none"
+    #: See :data:`ENGINE_SOC_FORMS`.
+    engine_soc_form: str = "strict"
+    #: See :data:`ENGINE_SOC_WHERE`.
+    engine_soc_where: str = "in_lp"
+    #: See :data:`ENGINE_SOC_CUTS`.
+    engine_soc_cut: str = "pro_rata"
+    #: See :data:`ENGINE_TIES`.
+    engine_tie: str = "lp"
+
     # ---- Run ---------------------------------------------------------------------------
     month: str = "2026-11"
     #: Fixed workbook created/modified time, so identical inputs give identical bytes.
@@ -144,6 +190,11 @@ class Config:
             errs.append(f"capacity_rule must be one of {CAPACITY_RULES}, got {self.capacity_rule!r}")
         if self.stack_pub_rule not in STACK_PUB_RULES:
             errs.append(f"stack_pub_rule must be one of {STACK_PUB_RULES}, got {self.stack_pub_rule!r}")
+        for name, allowed in (("engine_capacity", ENGINE_CAPACITY_RULES), ("engine_soc", ENGINE_SOC_RULES),
+                              ("engine_soc_form", ENGINE_SOC_FORMS), ("engine_soc_where", ENGINE_SOC_WHERE),
+                              ("engine_soc_cut", ENGINE_SOC_CUTS), ("engine_tie", ENGINE_TIES)):
+            if getattr(self, name) not in allowed:
+                errs.append(f"{name} must be one of {allowed}, got {getattr(self, name)!r}")
         if not 0 <= self.soc_min_frac < self.soc_max_frac <= 1:
             errs.append("need 0 <= soc_min_frac < soc_max_frac <= 1")
         if not self.soc_min_frac <= self.initial_soc_frac <= self.soc_max_frac:

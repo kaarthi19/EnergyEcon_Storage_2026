@@ -21,9 +21,17 @@ under every efficiency convention, against two baselines:
   (energy capped at 50 or 100 MW) and the same BESS ramp limit (``cfg.bess_ramp_mw``). It
   uses future information and is only a yardstick.
 
-The output is a tidy frame with one row per (policy, month, mode, convention) plus ``ALL``
-rows (sums over the months; ``revenue_per_30d`` and ``uplift_per_30d`` scale by the total
-number of days).
+The output is a tidy frame with one row per (policy, month, mode, convention, engine) plus
+``ALL`` rows (sums over the months; ``revenue_per_30d`` and ``uplift_per_30d`` scale by the
+total number of days).
+
+``engine_cfg`` (e.g. :func:`bessbid.engine.faq_config` of the run's Config) settles every
+policy a second time under EMA's FAQ engine (column ``engine``, e.g.
+``faq_signed+soc:strict/in_lp+tie:strict``; the pre-FAQ engine is ``old``), under the sqrt
+convention only (FAQ Q7), and adds the MW the SOC caps cut per product (``cut_*_mw``, MW x
+periods), the periods with a cut (``cut_periods``) and the start-of-period SOC range. The
+plans are the same in both engines; uplifts compare policies within one engine.
+:func:`compare_engines` settles given bid tables under several engine variants.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
-from .backtest import PSEUDO_MONTHS, REQ_COLS, MarketData, convention_label, simulate, _resolve_conv
+from .backtest import PSEUDO_MONTHS, REQ_COLS, MarketData, convention_label, engine_label, simulate, _resolve_conv
 from .bids import PeriodBid, energy_fixed, regulation_only, to_table
 from .config import Config
 from .engine import BessOffer, ClearingEngine
@@ -43,7 +51,8 @@ from .planner import (LEVELS, NEG, action_values, dp_backward_ramp, dp_forward_r
                       ramp_active, terminal_values)
 from .soc import y_terminal_min
 
-__all__ = ["perfect_foresight_plan", "evaluate", "summarize", "single_miss_exposure", "CONVENTIONS"]
+__all__ = ["perfect_foresight_plan", "evaluate", "summarize", "single_miss_exposure", "compare_engines",
+           "CONVENTIONS"]
 
 CONVENTIONS = ("discharge", "sqrt", "charge")
 _SCALARS = ("revenue", "revenue_per_30d", "rev_E", "rev_P", "rev_C", "rev_R", "dis_mwh", "chg_mwh",
@@ -51,6 +60,11 @@ _SCALARS = ("revenue", "revenue_per_30d", "rev_E", "rev_P", "rev_C", "rev_R", "d
             "price_impact_E_mean", "price_impact_R_mean", "days", "runtime_s")
 #: reported only when a run uses an SOC policy other than 'none'
 _POLICY_SCALARS = ("clipped_periods", "clipped_mwh", "rejected_periods", "rejected_mwh")
+#: reported only under an engine other than the pre-FAQ one (summed in ``ALL`` rows)
+_FAQ_SUMS = ("cut_mw", "cut_periods", "cut_dis_mw", "cut_chg_mw", "cut_P_mw", "cut_C_mw", "cut_R_mw",
+             "cut_dis_periods", "cut_chg_periods", "cut_P_periods", "cut_C_periods", "cut_R_periods",
+             "exclusive_resolves", "tie_resolves")
+_FAQ_SCALARS = _FAQ_SUMS + ("soc_start_min", "soc_start_max", "soc_start_mean")
 
 
 def _offer(x: float, cfg: Config) -> BessOffer:
@@ -116,18 +130,21 @@ def perfect_foresight_plan(month: str, data: MarketData, cfg: Config | None = No
 
 def _row(policy: str, month: str, summary: dict, cv, cfg: Config) -> dict:
     d = {"policy": policy, "month": month, "mode": summary["mode"],
-         "convention": convention_label(_resolve_conv(cv, cfg))}
+         "convention": convention_label(_resolve_conv(cv, cfg)), "engine": engine_label(cfg)}
     d.update({k: summary[k] for k in _SCALARS})
     if summary.get("soc_policy", "none") != "none":
         d["soc_policy"] = summary["soc_policy"]
         d.update({k: summary[k] for k in _POLICY_SCALARS})
+    if "cut_mw" in summary:
+        d.update({k: summary[k] for k in _FAQ_SCALARS})
     return d
 
 
 def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTHS, params=None,
              modes: Sequence[str] = ("maker", "taker"), conventions: Sequence = CONVENTIONS,
              perfect_foresight: Sequence[float] = (50.0, 100.0), data: MarketData | None = None,
-             info_factory=None, progress=None, soc_policy: str = "none") -> tuple[pd.DataFrame, dict]:
+             info_factory=None, progress=None, soc_policy: str = "none",
+             engine_cfg: Config | None = None) -> tuple[pd.DataFrame, dict]:
     """Walk-forward evaluation. ``ds``: a loaded :class:`bessbid.io.Dataset` (or None when
     ``data`` and ``info_factory`` are given). Returns (summary frame, {month: plan frame}).
     ``perfect_foresight``: energy caps (MW) of the hindsight bounds to compute (empty to
@@ -137,7 +154,12 @@ def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTH
     'reject'), applied to the full strategy under each convention.
 
     The Regulation-only baseline offers the full rating, or, when ``params`` caps Regulation
-    by the sustainability rule (``regulation_soc_rule``), the MW the initial SOC sustains."""
+    by the sustainability rule (``regulation_soc_rule``), the MW the initial SOC sustains.
+
+    ``engine_cfg``: a Config whose ``engine_*`` keys select a second evaluation engine (e.g.
+    :func:`bessbid.engine.faq_config`); every policy is then also settled under it, with the
+    sqrt convention only and ``soc_policy`` 'none' (the FAQ engine limits the schedule
+    itself). Planning always uses ``cfg``."""
     from .infoset import InfoSet
     from .strategy_full import FullParams, baseline_regulation_mw, plan_month
 
@@ -145,6 +167,9 @@ def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTH
     params = params or FullParams()
     md = data or MarketData.from_dataset(ds, start=cfg.stack_fit_start)
     eng = ClearingEngine(cfg)
+    extra = []
+    if engine_cfg is not None and engine_label(engine_cfg) != engine_label(cfg):
+        extra.append((engine_cfg, ClearingEngine(engine_cfg)))
     rows, plans = [], {}
     for m in months:
         mcfg = cfg.replace(month=m)
@@ -167,12 +192,26 @@ def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTH
                 r["generate_s"] = gen_s
                 r["max_ramp_mw"] = pinfo.get("max_ramp_mw")
                 rows.append(r)
+        for ecfg, eeng in extra:
+            emcfg = ecfg.replace(month=m)
+            for mode in modes:
+                base = simulate(reg, m, md, mode=mode, cfg=emcfg, engine=eeng).summary
+                rows.append(_row("regulation", m, base, "sqrt", emcfg))
+                s = simulate(tb, m, md, mode=mode, convention="sqrt", cfg=emcfg, engine=eeng).summary
+                r = _row("full", m, s, "sqrt", emcfg)
+                r["generate_s"] = gen_s
+                r["max_ramp_mw"] = pinfo.get("max_ramp_mw")
+                rows.append(r)
         for cap in perfect_foresight:
             pb, _ = perfect_foresight_plan(m, md, mcfg, cap_mw=cap)
             ptb = to_table(pb)
             for mode in modes:
                 rows.append(_row(f"pf_cap{int(cap)}", m, simulate(ptb, m, md, mode=mode, cfg=mcfg,
                                                                    engine=eng).summary, "sqrt", mcfg))
+                for ecfg, eeng in extra:
+                    emcfg = ecfg.replace(month=m)
+                    rows.append(_row(f"pf_cap{int(cap)}", m, simulate(ptb, m, md, mode=mode, cfg=emcfg,
+                                                                       engine=eeng).summary, "sqrt", emcfg))
         if progress:
             progress(f"{m}: planned in {gen_s:.0f}s")
     return summarize(pd.DataFrame(rows)), plans
@@ -181,15 +220,21 @@ def evaluate(ds, cfg: Config | None = None, months: Sequence[str] = PSEUDO_MONTH
 def summarize(df: pd.DataFrame) -> pd.DataFrame:
     """Add uplift vs regulation (same month and mode) and ``ALL`` rows."""
     df = df.copy()
-    base = df[df["policy"] == "regulation"].set_index(["month", "mode"])["revenue"]
-    df["uplift"] = [r.revenue - base.get((r.month, r.mode), np.nan) for r in df.itertuples()]
+    if "engine" not in df:
+        df["engine"] = "old"
+    base = df[df["policy"] == "regulation"].set_index(["month", "mode", "engine"])["revenue"]
+    df["uplift"] = [r.revenue - base.get((r.month, r.mode, r.engine), np.nan) for r in df.itertuples()]
     df["uplift_per_30d"] = df["uplift"] / df["days"] * 30.0
     agg = []
-    for (pol, mode, cv), g in df.groupby(["policy", "mode", "convention"], sort=False):
-        d = {"policy": pol, "month": "ALL", "mode": mode, "convention": cv}
+    for (pol, mode, cv, en), g in df.groupby(["policy", "mode", "convention", "engine"], sort=False):
+        d = {"policy": pol, "month": "ALL", "mode": mode, "convention": cv, "engine": en}
         for k in ("revenue", "rev_E", "rev_P", "rev_C", "rev_R", "dis_mwh", "chg_mwh", "energy_periods",
-                  "breach_periods", "days", "runtime_s", "uplift") + tuple(c for c in _POLICY_SCALARS if c in g):
+                  "breach_periods", "days", "runtime_s", "uplift") + tuple(c for c in _POLICY_SCALARS if c in g) \
+                + tuple(c for c in _FAQ_SUMS if c in g and g[c].notna().all()):
             d[k] = g[k].sum()
+        if "soc_start_min" in g and g["soc_start_min"].notna().all():
+            d["soc_start_min"], d["soc_start_max"] = g["soc_start_min"].min(), g["soc_start_max"].max()
+            d["soc_start_mean"] = float((g["soc_start_mean"] * g["days"]).sum() / g["days"].sum())
         d["soc_min"], d["soc_max"] = g["soc_min"].min(), g["soc_max"].max()
         d["breach_max_mwh"] = g["breach_max_mwh"].max()
         d["revenue_per_30d"] = d["revenue"] / d["days"] * 30.0
@@ -202,6 +247,59 @@ def summarize(df: pd.DataFrame) -> pd.DataFrame:
         agg.append(d)
     return pd.concat([df, pd.DataFrame(agg)], ignore_index=True)
 
+
+
+def compare_engines(tables, data: MarketData, cfg: Config, variants, modes: Sequence[str] = ("maker",),
+                    months: Sequence[str] | None = None, convention="sqrt",
+                    baseline: str | None = None) -> pd.DataFrame:
+    """Settle fixed bid tables under several evaluation engines.
+
+    ``tables``: {policy: {month: bid table}}; ``variants``: {name: Config} (only the
+    ``engine_*`` keys of each are used, on top of ``cfg``), e.g. ``{"old": cfg, "faq":
+    faq_config(cfg)}``. One row per (policy, variant, month, mode) with revenue, revenue by
+    product, the SOC range and, under a FAQ engine, the MW cut per product and the periods cut;
+    plus ``ALL`` rows per (policy, variant, mode) with sums and ``revenue_per_30d``. With
+    ``baseline`` (a policy name) ``uplift_per_30d`` compares each policy with it under the same
+    variant and mode."""
+    keys = ("engine_capacity", "engine_soc", "engine_soc_form", "engine_soc_where", "engine_soc_cut", "engine_tie")
+    rows = []
+    for vname, vc in variants.items():
+        ecfg = cfg.replace(**{k: getattr(vc, k) for k in keys})
+        eng = ClearingEngine(ecfg)
+        for pol, by_month in tables.items():
+            for m in (months or list(by_month)):
+                mcfg = ecfg.replace(month=m)
+                for mode in modes:
+                    s = simulate(by_month[m], m, data, mode=mode, convention=convention, cfg=mcfg,
+                                 engine=eng).summary
+                    d = {"policy": pol, "variant": vname, "engine": engine_label(mcfg), "month": m, "mode": mode,
+                         "days": s["days"], "revenue": s["revenue"], "revenue_per_30d": s["revenue_per_30d"],
+                         "rev_E": s["rev_E"], "rev_P": s["rev_P"], "rev_C": s["rev_C"], "rev_R": s["rev_R"],
+                         "dis_mwh": s["dis_mwh"], "chg_mwh": s["chg_mwh"], "soc_min": s["soc_min"],
+                         "soc_max": s["soc_max"], "soc_final": s["soc_final"], "breach_periods": s["breach_periods"]}
+                    for k in _FAQ_SCALARS:
+                        d[k] = s.get(k, 0.0 if k in _FAQ_SUMS else np.nan)
+                    rows.append(d)
+    df = pd.DataFrame(rows)
+    agg = []
+    for (pol, vname, mode), g in df.groupby(["policy", "variant", "mode"], sort=False):
+        d = {"policy": pol, "variant": vname, "engine": g["engine"].iloc[0], "month": "ALL", "mode": mode}
+        for k in ("days", "revenue", "rev_E", "rev_P", "rev_C", "rev_R", "dis_mwh", "chg_mwh", "breach_periods") + _FAQ_SUMS:
+            d[k] = g[k].sum()
+        d["revenue_per_30d"] = d["revenue"] / d["days"] * 30.0
+        d["soc_min"], d["soc_max"] = g["soc_min"].min(), g["soc_max"].max()
+        d["soc_start_min"], d["soc_start_max"] = g["soc_start_min"].min(), g["soc_start_max"].max()
+        d["soc_start_mean"] = float((g["soc_start_mean"] * g["days"]).sum() / g["days"].sum())
+        agg.append(d)
+    df = pd.concat([df, pd.DataFrame(agg)], ignore_index=True)
+    for k in ("rev_E", "rev_P", "rev_C", "rev_R"):
+        df[k + "_per_30d"] = df[k] / df["days"] * 30.0
+    df["cut_mw_per_period"] = df["cut_mw"] / (df["days"] * 48.0)
+    if baseline is not None:
+        b = df[df["policy"] == baseline].set_index(["variant", "month", "mode"])["revenue_per_30d"]
+        df["uplift_per_30d"] = [r.revenue_per_30d - b.get((r.variant, r.month, r.mode), np.nan)
+                                for r in df.itertuples()]
+    return df
 
 
 def single_miss_exposure(energy_mw, cfg: Config, conventions: Sequence = CONVENTIONS,

@@ -28,6 +28,23 @@ is absent) and also check the following:
 - the clip and reject policies;
 - revenue signs.
 
+EMA's FAQ engine (`test_faq_engine.py`, synthetic, hand-computed cases):
+- the defaults are the old engine (`engine_label` = `old`), and FAQ options leave the
+  pre-FAQ model unchanged when they are off;
+- FAQ Q8's example: 10 % SOC gives 10 MW before discharge efficiency (`no_eta`), 9.22 MW
+  with it; 50 % SOC caps 100 MW of Regulation at 83.0 MW; the full 100 MW needs 59.2 MWh;
+- FAQ Q12's examples in the price-taker and in the LP: charging 60 MW allows up to 160 MW of
+  reserves, discharging 60 MW up to 40 MW; Q11's −100 MW with 200 MW of reserves; one
+  direction only when both clear; each direction at most 100 MW;
+- the SOC rows in the LP (strict, no_eta, net; the energy row), the post-clearing cut orders
+  (pro rata, energy first, AS first) on hand numbers, the charge-headroom cut;
+- strict ties: a marginal BESS band at exactly the price does not clear and the period is
+  re-cleared;
+- the backtest: Regulation 100 cut to the cap in every period under each form and placement,
+  SOC carried period to period from the cleared schedule with the symmetric efficiency,
+  never outside 5-95 MWh, settlement per FAQ Q4 on the final quantities;
+- the validator's FAQ Q14 price bounds [0, 4500] (inclusive) and Q16 ordering.
+
 The data tests in `test_engine_data.py` check:
 - 200 sampled periods, including the Oct 12 16:30-17:30 scarcity;
 - all 5904 periods;

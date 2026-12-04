@@ -13,6 +13,12 @@ code and checks every template rule:
   discharge (positive MW) prices;
 * the capacity rule per period (strict: sum |energy MW| + sum AS MW <= 100).
 
+With ``faq=True`` it also applies EMA's FAQ of 4 Dec 2026: every offer price within
+[``FAQ_PRICE_MIN``, ``FAQ_PRICE_MAX``] = [0, 4500] S$/MWh inclusive, no negative prices (Q14),
+whatever ``cfg.offer_price_min`` says. Q16's ordering (prices ascending across the pairs in
+use, charge prices below discharge prices, pairs filled from Pair 1 without gaps, no fixed
+charge/discharge pair split) is already checked in every mode.
+
 Returns a list of :class:`Violation`. Severity ``error`` means the file must not be
 submitted; ``warning`` flags our own conventions (e.g. MW resolution).
 """
@@ -42,7 +48,13 @@ __all__ = [
     "read_workbook_table",
     "errors",
     "format_report",
+    "FAQ_PRICE_MIN",
+    "FAQ_PRICE_MAX",
 ]
+
+#: EMA FAQ Q14: offer prices must lie in [0, 4500] S$/MWh (inclusive); negative prices are not accepted.
+FAQ_PRICE_MIN = 0.0
+FAQ_PRICE_MAX = 4500.0
 
 SHEET_NAME = "Bid Submission"
 PRODUCT_LABELS = ("Energy", "Primary Reserve", "Contingency Reserve", "Regulation")
@@ -108,10 +120,11 @@ def _on_grid(q: float, res: float) -> bool:
 
 
 def validate_table(df: pd.DataFrame, cfg: Config | None = None, month: str | None = None,
-                   first_row: int = 2) -> list[Violation]:
+                   first_row: int = 2, faq: bool = False) -> list[Violation]:
     """Check a canonical bid table (see :func:`bessbid.bids.to_table`).
 
     ``first_row`` is the worksheet row number of the table's first row (2 below the header).
+    ``faq``: also check EMA's FAQ Q14 price bounds [0, 4500] (code ``faq_price_bounds``).
     """
     cfg = cfg or Config()
     vs: list[Violation] = []
@@ -196,6 +209,8 @@ def validate_table(df: pd.DataFrame, cfg: Config | None = None, month: str | Non
                 vs.append(Violation("cents", f"band {b} price {p} not in whole cents", rn))
             if not cfg.offer_price_min <= p <= cfg.offer_price_max:
                 vs.append(Violation("price_bounds", f"band {b} price {p} outside [{cfg.offer_price_min}, {cfg.offer_price_max}]", rn))
+            if faq and not FAQ_PRICE_MIN <= p <= FAQ_PRICE_MAX:
+                vs.append(Violation("faq_price_bounds", f"band {b} price {p} outside EMA's [{FAQ_PRICE_MIN:g}, {FAQ_PRICE_MAX:g}] (FAQ Q14)", rn))
             if q == 0:
                 vs.append(Violation("zero_quantity", f"band {b} has 0 MW", rn, "warning"))
             if not is_energy and q < 0:
@@ -338,9 +353,11 @@ def read_workbook_table(path: str | Path) -> tuple[pd.DataFrame, list[Violation]
     return df, vs
 
 
-def validate_xlsx(path: str | Path, cfg: Config | None = None, month: str | None = None) -> list[Violation]:
-    """Validate a submission workbook: cell types and layout, then every table rule."""
+def validate_xlsx(path: str | Path, cfg: Config | None = None, month: str | None = None,
+                  faq: bool = False) -> list[Violation]:
+    """Validate a submission workbook: cell types and layout, then every table rule
+    (``faq``: also EMA's FAQ Q14 price bounds, see :func:`validate_table`)."""
     df, vs = read_workbook_table(path)
     if any(v.code in ("sheets", "header") and v.severity == "error" for v in vs):
         return vs
-    return vs + validate_table(df, cfg, month)
+    return vs + validate_table(df, cfg, month, faq=faq)

@@ -65,6 +65,22 @@ voll = 4500.0                          # value of lost load (S$/MWh; assumption,
 ramp_up_frac = 0.42                    # generator ramp-up per period, fraction of available MW
 bess_ramp_mw = 42.0                    # largest change of the BESS energy schedule per period (MW); 0 = no limit
 
+[engine]
+# How the clearing replica and the backtest treat the BESS (docs/formulation.md Eq. (7)-(8),
+# (7f)-(8f), (24)-(29); docs/market_model.md "EMA's FAQ rules"). The defaults are the pre-FAQ
+# engine, so every earlier number reproduces. `backtest --engine faq` / `evaluate --engine faq`
+# set engine_capacity = "faq_signed", engine_soc = "faq" and engine_tie = "strict" (EMA's FAQ of
+# 4 Dec 2026) and keep engine_soc_form / _where / _cut from the config, so the defaults give
+# the reference variant (strict, in_lp) and a config file picks another.
+# "physical": discharge + P + C + R <= 100 and charge + R <= 100;
+# "faq_signed": discharge - charge + P + C + R <= 100, each direction <= 100, one direction only.
+engine_capacity = "physical"
+engine_soc = "none"              # "none" or "faq": scheduled MW limited by the SOC at the period start
+engine_soc_form = "strict"       # "strict" (x eta_d), "no_eta" (FAQ Q8 example), "net" (charge offsets)
+engine_soc_where = "in_lp"       # "in_lp" (rows of the clearing LP) or "post" (cut after clearing)
+engine_soc_cut = "pro_rata"      # "post" cut order: "pro_rata", "energy_first" or "as_first"
+engine_tie = "lp"                # maker ties: "lp" (marginal band may clear) or "strict" (FAQ Q16)
+
 [run]
 month = "2026-11"                         # month to bid (YYYY-MM); --month overrides
 fixed_timestamp = "2026-11-01T00:00:00"   # workbook created/modified time (keeps output bytes fixed)

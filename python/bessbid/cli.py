@@ -3,13 +3,14 @@
     python -m bessbid generate --data-dir D --out OUT.xlsx --work-dir W \
         [--template T] [--strategy full|regulation] [--month 2026-11] [--config cfg.toml] \
         [--plan-out PLAN.csv] [--allow-incomplete-inputs]
-    python -m bessbid validate OUT.xlsx [--month 2026-11] [--config cfg.toml]
+    python -m bessbid validate OUT.xlsx [--month 2026-11] [--config cfg.toml] [--faq]
     python -m bessbid inspect --data-dir D --work-dir W
     python -m bessbid evaluate --data-dir D --work-dir W [--month M ...] [--no-pf] \
-        [--soc-policy none|clip|reject]
+        [--soc-policy none|clip|reject] [--engine config|old|faq] [--soc-form F] [--soc-where W] [--soc-cut C]
     python -m bessbid backtest --data-dir D --work-dir W (--bids X.xlsx | --strategy NAME) \
         [--month 2026-10 ...] [--mode maker|taker|both] [--convention sqrt|charge|discharge|all] \
-        [--soc-policy none|clip|reject] [--tie strict|inclusive]
+        [--soc-policy none|clip|reject] [--tie strict|inclusive] [--engine config|old|faq] \
+        [--soc-form strict|no_eta|net] [--soc-where in_lp|post] [--soc-cut pro_rata|energy_first|as_first]
 
 ``generate`` builds the bids, writes them into a copy of EMA's template, validates the file
 with the independent validator, reads it back and compares it with what was meant to be
@@ -256,7 +257,7 @@ def cmd_generate(args) -> int:
 def cmd_validate(args) -> int:
     cfg = load_config(args.config)
     month = args.month or cfg.month
-    vs = validate_xlsx(args.path, cfg, month)
+    vs = validate_xlsx(args.path, cfg, month, faq=args.faq)
     print(format_report(vs, limit=args.limit))
     return 2 if errors(vs) else 0
 
@@ -278,6 +279,39 @@ def cmd_inspect(args) -> int:
     return 0
 
 
+def _engine_args(p) -> None:
+    """--engine and the FAQ variant flags shared by ``backtest`` and ``evaluate``."""
+    from .config import ENGINE_SOC_CUTS, ENGINE_SOC_FORMS, ENGINE_SOC_WHERE
+
+    p.add_argument("--engine", choices=["config", "old", "faq"], default="config",
+                   help="config (default): the engine_* keys of --config (defaults: the pre-FAQ engine, "
+                        "which reproduces earlier numbers); old: the pre-FAQ engine whatever the config "
+                        "says; faq: EMA's FAQ rules of 4 Dec 2026 (signed capacity rows, SOC-limited "
+                        "scheduling, strict ties; FAQ Q7: use --convention sqrt)")
+    p.add_argument("--soc-form", choices=ENGINE_SOC_FORMS, default=None, help="FAQ SOC cap form (default: config)")
+    p.add_argument("--soc-where", choices=ENGINE_SOC_WHERE, default=None, help="FAQ SOC caps in the LP or after it")
+    p.add_argument("--soc-cut", choices=ENGINE_SOC_CUTS, default=None, help="order of the 'post' cuts")
+
+
+def _engine_cfg(cfg, args):
+    """The Config the evaluator settles with: ``--engine old`` resets every engine_* key to its
+    pre-FAQ default, ``faq`` applies :func:`bessbid.engine.faq_config`; the variant flags
+    override the config file."""
+    from .config import Config
+    from .engine import faq_config
+
+    if args.engine == "old":
+        d = Config()
+        out = cfg.replace(engine_capacity=d.engine_capacity, engine_soc=d.engine_soc, engine_tie=d.engine_tie)
+    elif args.engine == "faq":
+        out = faq_config(cfg)
+    else:
+        out = cfg
+    ch = {k: v for k, v in (("engine_soc_form", args.soc_form), ("engine_soc_where", args.soc_where),
+                            ("engine_soc_cut", args.soc_cut)) if v is not None}
+    return out.replace(**ch) if ch else out
+
+
 def cmd_backtest(args) -> int:
     """Replay bids on training months with the EMA-replica engine; summary to stdout and to
     ``<work>/backtest_<label>.json`` (per-period frames as ``.parquet`` with --frames)."""
@@ -286,6 +320,7 @@ def cmd_backtest(args) -> int:
     from .bids import to_table as _to_table
 
     cfg = load_config(args.config)
+    ecfg = _engine_cfg(cfg, args)
     work = Path(args.work_dir)
     work.mkdir(parents=True, exist_ok=True)
     data_r = Path(args.data_dir).resolve()
@@ -320,13 +355,17 @@ def cmd_backtest(args) -> int:
     modes = ("maker", "taker") if args.mode == "both" else (args.mode,)
     convs = ("discharge", "sqrt", "charge") if args.convention == "all" else (args.convention,)
     try:
-        res = run_months(bids_for_month, md, months=args.month, modes=modes, conventions=convs, cfg=cfg,
+        res = run_months(bids_for_month, md, months=args.month, modes=modes, conventions=convs, cfg=ecfg,
                          soc_policy=args.soc_policy, tie=args.tie, allow_missing=allow_missing)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     cols = ["month", "mode", "convention", "revenue", "revenue_per_30d", "rev_E", "rev_P", "rev_C", "rev_R",
-            "breach_periods", "clipped_periods", "rejected_periods", "runtime_s"]
+            "breach_periods", "clipped_periods", "rejected_periods", "cut_mw", "cut_periods", "runtime_s"]
+    from .backtest import engine_label
+
+    if engine_label(ecfg) != "old":
+        label += "_faq"
     with __import__("pandas").option_context("display.width", 200, "display.max_columns", 20):
         print(res[[c for c in cols if c in res.columns]].round(1).to_string(index=False))
     out = work / f"backtest_{label}.json"
@@ -356,8 +395,13 @@ def cmd_evaluate(args) -> int:
     params = FullParams.from_mapping(_strategy_options(args.config, "full"))
     ds = io.load_all(args.data_dir, work)
     caps = () if args.no_pf else (50.0, 100.0)
+    from .backtest import engine_label
+
+    ecfg = _engine_cfg(cfg, args)
+    engine_cfg = ecfg if engine_label(ecfg) != "old" else None
     res, plans = evaluate(ds, cfg, months=args.month, params=params, perfect_foresight=caps,
-                          progress=lambda msg: print(msg, flush=True), soc_policy=args.soc_policy)
+                          progress=lambda msg: print(msg, flush=True), soc_policy=args.soc_policy,
+                          engine_cfg=engine_cfg)
     out = work / "evaluation_full.csv"
     res.to_csv(out, index=False, float_format="%.4f")
     from .evaluate import single_miss_exposure
@@ -411,6 +455,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--month", default=None)
     v.add_argument("--config", default=None)
     v.add_argument("--limit", type=int, default=30)
+    v.add_argument("--faq", action="store_true",
+                   help="also check EMA's FAQ Q14 offer price bounds [0, 4500] S$/MWh")
     v.set_defaults(func=cmd_validate)
 
     i = sub.add_parser("inspect", help="find and load the data, print a summary")
@@ -429,6 +475,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--soc-policy", choices=["none", "clip", "reject"], default="none")
     b.add_argument("--tie", choices=["strict", "inclusive"], default="strict")
     b.add_argument("--config", default=None)
+    _engine_args(b)
     b.set_defaults(func=cmd_backtest)
 
     e = sub.add_parser("evaluate", help="walk-forward pseudo-November evaluation of the full strategy")
@@ -439,6 +486,7 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--soc-policy", choices=["none", "clip", "reject"], default="none",
                    help="how the evaluator treats an award that would leave the SOC limits (default none)")
     e.add_argument("--config", default=None)
+    _engine_args(e)
     e.set_defaults(func=cmd_evaluate)
     return ap
 

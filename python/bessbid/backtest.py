@@ -35,9 +35,31 @@ Every run also reports the SOC path of the realised dispatch under each of
 ``cfg.efficiency_conventions`` (no feedback), so a single run shows breach risk under all
 three conventions.
 
+EMA's FAQ engine
+----------------
+``cfg.engine_*`` (defaults: the pre-FAQ engine above) select EMA's FAQ rules of 4 Dec 2026;
+:func:`bessbid.engine.faq_config` sets the reference variant:
+
+``engine_capacity='faq_signed'``  BESS rows discharge - charge + P + C + R <= 100, each
+            direction <= 100, one direction only (FAQ Q11/Q12), in the LP (maker) and in
+            :func:`bessbid.engine.price_taker_clear` (taker).
+``engine_soc='faq'``  the scheduled MW of each period are limited by the SOC at its start
+            (FAQ Q8/Q9, :func:`bessbid.engine.soc_caps`, cap form ``engine_soc_form``), either
+            as LP rows (``engine_soc_where='in_lp'``; taker: the surplus-maximising awards
+            under the caps) or by cutting the cleared awards afterwards (``'post'``,
+            :func:`bessbid.engine.soc_cut` in ``engine_soc_cut`` order, settled at the cleared
+            prices; the generator ramp state is the LP's). SOC is carried from the final
+            awards under ``convention`` (FAQ Q7: ``'sqrt'``), so it never leaves the limits.
+            Per period the frame reports the caps and the MW cut per product (``cut_*``:
+            awards without the caps minus awards with them; in ``in_lp`` mode the period is
+            re-cleared without the caps only when the offer could exceed them).
+``engine_tie='strict'``  maker: a BESS band cleared at exactly its offer price is removed
+            and the period re-cleared (FAQ Q16).
+
 Settlement
 ----------
-Energy: price_E * (discharge - charge) * h (charging costs money); reserves: price_k * MW * h.
+Energy: price_E * (discharge - charge) * h (charging costs money); reserves: price_k * MW * h
+(FAQ Q4), on the final scheduled MW.
 """
 
 from __future__ import annotations
@@ -51,7 +73,7 @@ import pandas as pd
 
 from .bids import PRODUCTS, TABLE_COLUMNS, to_table
 from .config import Config
-from .engine import BessOffer, ClearingEngine, StackArrays, price_taker_clear
+from .engine import BessOffer, ClearingEngine, SocCaps, StackArrays, price_taker_clear, soc_caps, soc_cut
 from .periods import PERIOD, month_slots
 
 __all__ = [
@@ -63,6 +85,7 @@ __all__ = [
     "window_periods",
     "PSEUDO_MONTHS",
     "convention_label",
+    "engine_label",
     "run_months",
 ]
 
@@ -72,6 +95,20 @@ PRICE_COLS = {"E": "energy_price_sgd_mwh", "P": "primary_price_sgd_mwh_equiv",
               "C": "contingency_price_sgd_mwh_equiv", "R": "regulation_price_sgd_mwh_equiv"}
 REQ_COLS = ["primary_requirement_mw", "contingency_requirement_mw", "regulation_requirement_mw"]
 _TOL = 1e-6
+
+
+def engine_label(cfg: Config) -> str:
+    """Short name of the evaluation engine a Config selects: ``old`` (the pre-FAQ defaults),
+    or e.g. ``faq_signed+soc:strict/in_lp+tie:strict`` (``/post:pro_rata`` for post cuts)."""
+    parts = []
+    if cfg.engine_capacity != "physical":
+        parts.append(cfg.engine_capacity)
+    if cfg.engine_soc == "faq":
+        w = cfg.engine_soc_where + (":" + cfg.engine_soc_cut if cfg.engine_soc_where == "post" else "")
+        parts.append(f"soc:{cfg.engine_soc_form}/{w}")
+    if cfg.engine_tie != "lp":
+        parts.append(f"tie:{cfg.engine_tie}")
+    return "+".join(parts) or "old"
 
 
 def convention_label(conv: tuple[float, float]) -> str:
@@ -256,6 +293,11 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
     if ramp not in ("own", "baseline"):
         raise ValueError("ramp must be 'own' or 'baseline'")
     conv = _resolve_conv(convention, cfg)
+    faq_soc = cfg.engine_soc == "faq"
+    if faq_soc and soc_policy != "none":
+        raise ValueError("engine_soc='faq' limits the schedule itself; use soc_policy='none'")
+    if mode == "taker" and faq_soc and cfg.engine_capacity != "faq_signed":
+        raise ValueError("engine_soc='faq' in taker mode needs engine_capacity='faq_signed'")
     ts = window_periods(month, start, days, end)
     cl = data.clearing.set_index("ts")
     missing = ts.difference(cl.index)
@@ -269,6 +311,9 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
     N = len(ts)
     h = cfg.period_hours
     eng = engine or ClearingEngine(cfg)
+    if (eng.capacity, eng.tie) != (cfg.engine_capacity, cfg.engine_tie):
+        raise ValueError(f"engine has capacity={eng.capacity!r}, tie={eng.tie!r} but cfg asks for "
+                         f"{cfg.engine_capacity!r}, {cfg.engine_tie!r}")
 
     # ---- ramp warm-up (maker): no-BESS clearing from a cold start up to the window -------
     prev_own = prev_base = None
@@ -289,21 +334,45 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
 
     cols = {k: np.zeros(N) for k in (
         "E", "P", "C", "R", "dis", "chg", "aw_P", "aw_C", "aw_R", "off_dis", "off_chg",
-        "off_P", "off_C", "off_R", "soc_start", "soc_end", "clip_mwh", "breach_mwh", "rej_dis", "rej_chg")}
+        "off_P", "off_C", "off_R", "soc_start", "soc_end", "clip_mwh", "breach_mwh", "rej_dis", "rej_chg",
+        "cap_up", "cap_dis", "cap_chg", "cut_dis", "cut_chg", "cut_P", "cut_C", "cut_R", "n_excl", "n_tie")}
     rejected = np.zeros(N, bool)
     sP = np.zeros(N); sC = np.zeros(N); sR = np.zeros(N)
     soc = cfg.initial_soc_mwh
     ec, ed = conv
 
-    def award_of(off: BessOffer, i: int):
-        nonlocal prev_own
+    def award_of(off: BessOffer, i: int, caps: SocCaps | None = None):
         if mode == "taker":
             pr = {k: act[k][i] for k in "EPCR"}
-            a = price_taker_clear(off, pr, tie=tie, pmax=cfg.power_mw)
+            a = price_taker_clear(off, pr, tie=tie, pmax=cfg.power_mw, capacity=cfg.engine_capacity, soc=caps)
             return pr, a.awards, None
         r = eng.clear(data.stacks.period(int(sidx[i])), nd[i], rq[i],
-                      prev_own if ramp == "own" else prev_base, off)
+                      prev_own if ramp == "own" else prev_base, off, soc=caps)
         return r.prices, r.awards, r
+
+    def faq_award(off: BessOffer, i: int, soc_now: float):
+        """Eq. (24)-(28): awards under the SOC caps, and the MW they cut per product."""
+        caps = soc_caps(soc_now, cfg, conv, cfg.engine_soc_form)
+        cols["cap_up"][i], cols["cap_dis"][i], cols["cap_chg"][i] = caps.up, caps.dis, caps.chg
+        o_res = sum(q for k in "PCR" for _, q in off.reserve(k))
+        o_dis = sum(q for _, q in off.discharge)
+        o_chg = sum(q for _, q in off.charge)
+        if cfg.engine_soc_where == "post":
+            pr, aw0, res = award_of(off, i)
+            aw = soc_cut(aw0, caps, cfg.engine_soc_cut, cfg.power_mw, cfg.engine_capacity)
+        else:
+            pr, aw, res = award_of(off, i, caps)
+            aw0 = aw
+            if caps.binds(o_dis, o_chg, o_res):  # reference: the same period without the caps
+                if mode == "taker":
+                    aw0 = award_of(off, i)[1]
+                else:
+                    r0 = eng.clear(data.stacks.period(int(sidx[i])), nd[i], rq[i],
+                                   prev_own if ramp == "own" else prev_base, off)
+                    aw0 = r0.awards
+        for k in ("dis", "chg", "P", "C", "R"):
+            cols["cut_" + k][i] = max(aw0[k] - aw[k], 0.0)
+        return pr, aw, res
 
     for i in range(N):
         off = BessOffer.from_arrays(Pb[i], Qb[i])
@@ -315,7 +384,10 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
         if soc_policy == "clip":
             off, cut = _clip_offer(off, soc, conv, cfg)
             cols["clip_mwh"][i] = cut
-        pr, aw, res = award_of(off, i)
+        if faq_soc:
+            pr, aw, res = faq_award(off, i, soc)
+        else:
+            pr, aw, res = award_of(off, i)
         d_soc = h * (ec * aw["chg"] - aw["dis"] / ed)
         if soc_policy == "reject":
             new = soc + d_soc
@@ -334,6 +406,7 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
             cols["aw_" + k][i] = aw[k]
         if res is not None:
             sP[i], sC[i], sR[i] = res.sP, res.sC, res.sR
+            cols["n_excl"][i], cols["n_tie"][i] = res.n_exclusive, res.n_tie
             prev_own = res.gen_e
             if ramp == "baseline":
                 prev_base = eng.clear(data.stacks.period(int(sidx[i])), nd[i], rq[i], prev_base).gen_e
@@ -364,6 +437,11 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
     f["rej_chg"] = cols["rej_chg"]
     if mode == "maker":
         f["sP"], f["sC"], f["sR"] = sP, sC, sR
+    faq_any = faq_soc or cfg.engine_capacity != "physical" or cfg.engine_tie != "lp"
+    if faq_any:
+        for k in ("cap_up", "cap_dis", "cap_chg", "cut_dis", "cut_chg", "cut_P", "cut_C", "cut_R"):
+            f[k] = cols[k] if faq_soc else 0.0
+        f["n_excl"], f["n_tie"] = cols["n_excl"].astype(int), cols["n_tie"].astype(int)
     # SOC of the realised dispatch under every configured convention (no feedback)
     conv_stats = {}
     for cv in cfg.efficiency_conventions:
@@ -396,6 +474,19 @@ def simulate(bids, month: str | None = None, data: MarketData | None = None, mod
         conventions=conv_stats,
         runtime_s=time.perf_counter() - t0,
     )
+    if faq_any:
+        cut_cols = ["cut_dis", "cut_chg", "cut_P", "cut_C", "cut_R"]
+        cut_any = f[cut_cols].sum(axis=1) > _TOL
+        summary.update(
+            engine=engine_label(cfg),
+            **{c + "_mw": float(f[c].sum()) for c in cut_cols},  # MW x periods
+            cut_mw=float(f[cut_cols].sum().sum()),
+            cut_periods=int(cut_any.sum()),
+            **{c + "_periods": int((f[c] > _TOL).sum()) for c in cut_cols},
+            exclusive_resolves=int(f["n_excl"].sum()), tie_resolves=int(f["n_tie"].sum()),
+            soc_start_min=float(f["soc_start"].min()), soc_start_max=float(f["soc_start"].max()),
+            soc_start_mean=float(f["soc_start"].mean()),
+        )
     return BacktestResult(f, summary, dict(month=month, mode=mode, convention=conv, soc_policy=soc_policy,
                                            tie=tie, ramp=ramp, warmup_days=warmup_days))
 

@@ -111,6 +111,84 @@ is in the money:
 With the default `tie='strict'` (RC383 wording), a band offered exactly at the price does not
 clear. If rows (7)–(8) would be exceeded, MW go to the largest margins first.
 
+### EMA's FAQ rules (evaluation options, Eq. (7f)–(8f) and (24)–(30))
+
+EMA's FAQ of 4 Dec 2026 says how its evaluation engine treats the BESS. These rules are
+config options of the engine and the backtest (`Config.engine_*`, `backtest`/`evaluate
+--engine faq`); the defaults are the pre-FAQ engine above, so every earlier number
+reproduces. `engine.faq_config(cfg)` selects the reference variant (signed rows, strict SOC
+cap in the LP, strict ties). Notation: d = Σ_j d_j, g = Σ_j g_j, β_k = Σ_j β_kj, h = 0.5 h,
+S_t the SOC (MWh) at the **start** of period t, S_min = 5, S_max = 95, and η_c = η_d = √0.85
+≈ 0.922 (FAQ Q7, the sqrt convention).
+
+**Signed capacity rows** (`engine_capacity = "faq_signed"`, FAQ Q11/Q12) replace (7)–(8):
+
+    d − g + β_P + β_C + β_R ≤ P_max                                                     (7f)
+    d ≤ P_max,   g ≤ P_max,   and d · g = 0 (one direction only)                          (8f)
+
+A charge offsets upward MW: charging 60 MW allows up to 160 MW of reserves, discharging
+60 MW up to 40 MW (FAQ Q12's examples); −100 MW of Energy with 200 MW of reserves is
+allowed (Q11). The complementarity d · g = 0 is not linear: if the LP clears both
+directions, the period is re-cleared once with every charge band at 0 MW and once with
+every discharge band at 0 MW, and the solution with the lower objective (1) is kept.
+
+**SOC-limited capacity** (`engine_soc = "faq"`, FAQ Q8/Q9). Reserves and Regulation are
+never activated (0 MWh), but the scheduled MW must be deliverable from the stored energy
+above S_min for the whole period. The FAQ leaves the exact form open, so three forms of the
+upward row are selectable (`engine_soc_form`):
+
+    strict:  d + β_P + β_C + β_R ≤ U_t = (S_t − S_min) · η_d / h                           (24)
+    no_eta:  d + β_P + β_C + β_R ≤ (S_t − S_min) / h                                       (25)
+    net:     max(0, d − g + β_P + β_C + β_R) ≤ (S_t − S_min) · η_d / h                     (26)
+
+`no_eta` is FAQ Q8's example read literally (10 % SOC = 5 MWh usable = 10 MW "before
+accounting for discharge efficiency"); `strict` applies η_d (9.22 MW); `net` lets a charge
+offset upward MW as in (7f), since reducing a charge needs no stored energy (Q11). As
+U_t ≥ 0, (26) is the linear row d − g + Σβ ≤ U_t. In every form the energy itself keeps the
+SOC inside the limits:
+
+    d ≤ (S_t − S_min) · η_d / h,     g ≤ (S_max − S_t) / (η_c · h)                         (27)
+
+At S_t = 50 MWh, U_t = 45 × 0.922 / 0.5 = 83.0 MW, so 100 MW of Regulation alone is cut to
+83.0 MW; the full 100 MW needs S_t ≥ S_min + 100 h / η_d = 59.2 MWh (`no_eta`: 55 MWh).
+
+*Where the rows act* (`engine_soc_where`): `in_lp` adds (24)–(27) to the clearing LP, so the
+prices reflect the cut (our cut Regulation is replaced by the next generator offer). `post`
+clears without them, then cuts the BESS awards and settles them at the cleared prices:
+
+    g' = min(g, (S_max − S_t)/(η_c h)),   d' = min(d, (S_t − S_min) η_d / h),
+    L = U_t (+ g' for net), and L ← min(L, P_max + g') under (7f);
+    if d' + Σ_k β_k > L, cut the excess  pro_rata | energy_first | as_first               (28)
+
+`pro_rata` scales d' and every β_k by the same factor; `energy_first` cuts d' first, then the
+reserves pro rata; `as_first` cuts the reserves pro rata first, then d'. The generator ramp
+state of the next period is the LP's dispatch.
+
+*SOC* is carried from the final scheduled quantities, without feedback to the bids:
+
+    S_{t+1} = S_t + h (η_c g_t − d_t / η_d),   S_1 = 50 MWh (FAQ Q5)                      (29)
+
+so (27) keeps 5 ≤ S_t ≤ 95 in every period.
+
+**Settlement** (FAQ Q4) on the final scheduled quantities:
+
+    revenue_t = h [ π_E (d_t − g_t) + π_P β_P + π_C β_C + π_R β_R ]                         (30)
+
+**Strict ties** (`engine_tie = "strict"`, FAQ Q16: a discharge clears only if its offer is
+below the price, a charge only if above). In the LP a band offered exactly at the clearing
+price can be the marginal band and clear in part. With `strict`, any BESS band cleared at
+|o_j − π| ≤ 10⁻⁶ is removed and the period re-cleared, until none is left (the price then
+moves to the next offer; the removed band is not offered again in that period).
+
+**Price taker under the FAQ rows.** With `capacity = "faq_signed"` (and optional SOC caps)
+`price_taker_clear` maximises Σ margin × MW over in-the-money bands subject to (7f)–(8f) and
+(24)–(27), exactly: on the discharge side every row has unit coefficients, so filling bands
+by decreasing margin within min(P_max, U_t) (discharge also within min(P_max, (27))) is
+optimal; on the charge side every in-the-money charge band is taken first (it only loosens
+the shared rows) up to min(P_max, (27)), and the reserves then fill min(P_max + g, U_t (+ g
+for net)) by margin. The side with the larger surplus is scheduled (11f). `post` applies (28)
+to the awards without the caps.
+
 ### Solver
 
 HiGHS 1.16.0 through `highspy` (simplex, presolve off, one thread, `random_seed = 0`).
