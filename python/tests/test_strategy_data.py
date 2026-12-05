@@ -56,7 +56,7 @@ def test_generate_full_november(data_dir, data_work_dir, tmp_path):
     p["ts"] = pd.to_datetime(p["ts"])
     nov19 = p[p["ts"].dt.normalize() == pd.Timestamp("2026-11-19")]
     assert nov19["energy_mw"].clip(lower=0).sum() > 0
-    assert (nov19["energy_mw"] >= 0).all()
+    # the FAQ objective may charge inside event windows (a higher SOC also unlocks reserves)
 
 
 def test_pseudo_november_october_beats_regulation(data_dir, data_work_dir):

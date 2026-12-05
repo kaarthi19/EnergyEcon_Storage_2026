@@ -6,7 +6,124 @@ hypothetical 100 MW / 100 MWh battery: SOC limits 5-95 %, 85 % round-trip effici
 activation. The equations are in [`formulation.md`](formulation.md), the units in
 [`units.md`](units.md), and the rules the code enforces in [`rules.md`](rules.md).
 
-## Main submission: `--strategy full`
+## FAQ-aware strategy (default since 5 Dec 2026)
+
+EMA's FAQ of 4 Dec 2026 says that its engine limits each period's scheduled discharge and
+reserves by the SOC at the start of the period (Q8/Q9), counts a charge with a negative sign
+in the 100 MW rule (Q11/Q12) and splits the 85 % round trip as √0.85 each way (Q7). The
+pre-FAQ strategy below drains the SOC and loses 42 % under a replica of these rules (926.0k
+per 30 days against 1,230.1k for Regulation only; "Under EMA's FAQ engine" below). The
+default strategy (`objective = "faq"`) is redesigned around them. Its equations are (12f) and
+(31)–(35) in [`formulation.md`](formulation.md).
+
+**What the plan optimises.** The SOC programme is unchanged in its machinery (same forecasts,
+lead/day-ahead decision times, gate rule, guard, 42 MW ramp limit, 50/50/100 MW size caps and
+an end-of-month SOC of at least 50 MWh), but the value of a period now depends on the SOC at
+its start. For each grid state and energy action, the stage value adds the forecast price of
+each reserve times the MW that EMA's engine would schedule there: Regulation, and a stacked
+Contingency band, limited by the signed row d − g + P + C + R ≤ 100 and the strict upward cap
+d + P + C + R ≤ (S − 5 − m) × 0.922 / 0.5. The forecast ladder is cleared with this FAQ offer
+inside the LP, so our price impact on Regulation and Contingency is included. The bids offer
+exactly the reserves the plan values at the planned start-of-period SOC, at 0.01, on top of
+the always-clearing energy (discharge at 0.01, charge at 3000). The SOC is planned under the
+square-root convention only, with a margin m = 0.5 MWh (`plan_margin_mwh`).
+
+**The open reading.** The FAQ lists Regulation with the upward products (Q8), but the market
+rules also limit Regulation by the headroom below 95 % (RC390 D.19A.4). Under that two-sided
+reading, η (g + R) − d / η ≤ (95 − S) / 0.5 (Eq. (27d)), a high SOC cuts Regulation: holding
+60 MWh loses 24 MW per period, holding 95 MWh all of it. `p_reg_two_sided` = p weights the two
+readings in the stage value ((1 − p) × one-sided MW + p × two-sided MW); `"maxmin"` offers
+and values only the reserves that both readings schedule, so no reading cuts anything. Where
+the down row holds Regulation below what the up row allows, `maxmin` fills the gap with
+Contingency, which only the up row limits.
+
+**Walk-forward results** (Aug-Oct, plans made as for November, maker, revenue per 30 days in
+thousand S$; `faq` = strict cap in the clearing LP, `faq_2s` = the same plus the two-sided
+Regulation row; worst = the lowest of nine engine variants: strict/no_eta/net in the LP,
+strict after clearing with pro rata, energy-first and AS-first cuts, and the two-sided row in
+the LP and after clearing with pro rata and energy-first cuts):
+
+| Policy | faq | faq_2s | worst | Aug / Sep / Oct (faq) | mean SOC at period start |
+|---|---|---|---|---|---|
+| FAQ objective, p = 0 | **1,561.1** | 782.5 | 782.5 | 1,246.3 / 1,274.6 / 2,153.3 | 76.2 |
+| FAQ objective, p = 0.25 | 1,526.3 | 1,042.9 | 999.2 | 1,212.6 / 1,245.7 / 2,111.5 | 65.9 |
+| FAQ objective, p = 0.5 | 1,395.6 | 1,256.7 | 1,083.0 | 1,118.1 / 1,152.2 / 1,908.6 | 57.1 |
+| FAQ objective, p = 1 | 1,325.0 | 1,308.1 | 1,206.3 | 1,044.6 / 1,071.6 / 1,850.6 | 53.7 |
+| **FAQ objective, maxmin (default)** | **1,414.6** | **1,414.6** | **1,414.6** | 1,111.0 / 1,133.5 / 1,990.3 | 64.7 |
+| probe: band [60, 93] (pre-FAQ plan) | 1,527.5 | 793.5 | 793.5 | 1,210.9 / 1,254.7 / 2,108.2 | 74.8 |
+| probe: hold 60 MWh, Regulation 100 | 1,478.3 | 1,125.0 | 1,125.0 | | 60.0 |
+| probe: hold 53.65 MWh, Regulation 100 | 1,328.3 | 1,328.3 | 1,327.2 | | 53.6 |
+| Regulation only (fallback) | 1,230.1 | 1,230.1 | 1,228.7 | 969.1 / 1,004.7 / 1,709.2 | 50.0 |
+| pre-FAQ strategy (`objective = "legacy"`) | 926.0 | not run | 915.6 (one-sided only) | | 48 |
+
+Every FAQ-objective plan is cut by nothing under all six one-sided variants (0.0 MW in every
+period; the revenue is identical across them), and `maxmin` is cut by nothing under all
+nine. The taker evaluation (actual prices)
+ranks the same: p = 0 1,694.8k / 864.5k, `maxmin` 1,538.1k under both, Regulation only
+1,348.7k. In the `maxmin` plan Regulation earns 977.5k, Contingency 378.7k and energy 58.5k
+per 30 days; under p = 0 Regulation earns 1,452.8k, energy 98.1k and Contingency 10.2k.
+
+**Choice of p.** If the two-sided reading holds with probability q, the expected revenue
+under the reference engine is 1,561.1 − 778.6 q for p = 0 and 1,414.6 for `maxmin`: they break
+even at q = 0.19 (at q = 0.31 under the energy-first `post` variant, 1,083.2k for p = 0).
+p = 0.25 is best only for q between 0.12 and 0.23 and is never far above the better of the
+two. The regret of `maxmin` if the one-sided reading holds is 146.5k per 30 days (9 %); the
+regret of p = 0 if the two-sided reading holds is 632.1k (45 %), and p = 0 then earns 447.6k
+less than Regulation only. The FAQ text favours the one-sided reading (Q8 lists Regulation
+with discharge, Primary and Contingency and gives only the 5 % limit), but Q9 limits all
+four products "to ensure that the BESS remains within its prescribed operating range of
+5 %–95 %", and the real rule is two-sided. We do not rate the two-sided reading below about
+20 %, so the default is `maxmin`: it is the minimax-regret choice, it is never cut by any
+variant we can construct, and it still earns +184.5k per 30 days over Regulation only. **If
+EMA confirms the one-sided reading, set `p_reg_two_sided = 0` (+146.5k per 30 days); if it
+confirms the two-sided reading, keep `maxmin`** (p = 1 with one-sided offers earns less,
+1,308.1k, because it offers no Contingency where Regulation is cut).
+
+**Other settings, measured on the same walk-forward** (`maxmin` unless stated):
+
+- *Margin.* With always-clearing bids the SOC path under the square-root convention is
+  exact, so the margin only covers EMA's "approximately 92.20 %" (0.922 instead of
+  0.92195 moves the SOC by less than 0.1 MWh over a month). A margin of 0.5 MWh instead of
+  2 MWh earns +18.9k (`maxmin`, 1,385.4k → 1,404.3k) and +7.8k (p = 0).
+- *Charging inside event windows.* The pre-FAQ ban on charging inside calendar event windows
+  is lifted for the FAQ objective (`no_charge_in_events` defaults to false there; the margin
+  ban and the lead-2 h guard stay): a charge that lifts the SOC also unlocks reserves.
+  +10.3k for `maxmin` (1,404.3k → 1,414.6k; +13.6k, +5.7k, +11.4k in Aug, Sep, Oct) and +4.8k
+  for p = 0 (but −7.9k in Sep). November starts inside an event window: with the ban, the
+  plan (p = 0, margin 2 MWh) waited until Nov 2 00:00 before lifting the SOC from 50 MWh and
+  offered only 79.2 MW of Regulation in the 48 periods of Nov 1.
+- *Period 1.* The SOC starts at 50 MWh, where the strict cap allows 83.0 MW of upward
+  capacity (82.1 MW with the margin). The programme lifts the SOC when the reserve value
+  pays for the charge; it does not need a hand-made rule. In `maxmin` the down row also
+  matters: at 50 MWh it allows 97.6 MW of Regulation, so the best constant SOC for both
+  rows is 53.65 MWh (Eq. (27e)).
+- *Offered quantity.* The bids offer exactly the planned feasible reserves. Offering more
+  (`faq_offer = "union"`: the one-sided Regulation plus the larger of the one- and two-sided
+  stacked reserves, p = 0.5) earns 1,411.3k under the reference engine and 1,319.6k under
+  `faq_2s`, against 1,395.6k / 1,256.7k for p = 0.5 with exact offers, but loses under the
+  `post` variants (pro rata 1,396.8k, AS first 1,393.3k) because the excess is cut there in
+  proportion or by product, and in `post` modes an excess on a discharge or charge period can
+  also cut the energy, which breaks the open-loop SOC path. It beats `maxmin` only under
+  `no_eta` (1,480.0k) and the energy-first `post` cut (1,422.5k). Excess offers are not penalised (Q9), but they do not pay.
+- *Ramp limit and end-of-month SOC.* Kept (42 MW per period; SOC ≥ 50 MWh at the end of the
+  month, which binds in every month: the plans end at exactly 50 MWh). Neither was re-tuned.
+- *Prices.* All offer prices lie in [0, 4500] (Q14). The discharge band at 0.01 clears iff
+  the energy price is above 0.01 (Q16; the lowest training price is 133.76). The charge band
+  at 3000 clears iff the price is below 3000; the highest training price is 2,058.44 (no
+  unserved energy in training). A charge at 4500 would also clear between 3000 and 4500,
+  but it would then pay up to 4500 per MWh, which costs more than the SOC shortfall of a
+  charge that does not clear in such a rare period, so 3000 is kept.
+
+**Offered-MW rule.** The builders and the validator now use the FAQ rule (`capacity_rule =
+"faq"`, Eq. (12f)): in each offered energy direction, the signed energy MW plus all reserves
+≤ 100 MW, and at most 100 MW of energy each way. A charging period offers Regulation up to
+100 MW and Contingency up to the charge MW (Q11's example: −100 MW of Energy with 200 MW of
+reserves). Offer prices must lie in [0, 4500] (Q14).
+
+The pre-FAQ strategy is kept as `objective = "legacy"` (with `capacity_rule = "strict"` it
+reproduces the pre-FAQ workbook) and is described in the next section.
+
+## Pre-FAQ strategy (`objective = "legacy"`)
 
 Regulation is the base product. On top of it, a planned energy overlay that always clears.
 
@@ -421,6 +538,9 @@ input for any future use that charges inside events or values event hours agains
 ones (e.g. a stochastic programme over calendar scenarios).
 
 ### Under EMA's FAQ engine (4 Dec 2026): this strategy needs a redesign
+
+(The redesign is the FAQ-aware strategy at the top of this document; this section records
+the measurements that motivated it.)
 
 EMA's FAQ says its engine limits the scheduled MW of each period by the SOC at its start
 (Q8/Q9): discharge + Primary + Contingency + Regulation may not exceed what the energy

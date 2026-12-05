@@ -7,25 +7,21 @@ template, and the code reproduces that schedule. The battery is EMA's hypothetic
 periods. It bids in four products: Energy, Primary Reserve, Contingency Reserve and
 Regulation.
 
-The strategy in one paragraph: every period offers Regulation, the most valuable product in
-every training period, at a price that always clears. On top of that sits a planned energy
-schedule offered as fixed quantities that always clear, so the SOC path is known without
-feedback from EMA. A dynamic programme over SOC sets those quantities from structural price
-forecasts that include our own price impact: the forecast offer stack is cleared by a
-replica of EMA's clearing LP with our offer inside. The plan respects the strict 100 MW
-capacity rule, the SOC limits under every efficiency convention, a ramp limit and the
-information rules. In walk-forward tests on August-October it adds about +115k S$ per
-30 days over Regulation alone as a price maker (+130k as a price taker; +114,914 and
-+129,805 under EMA's stack publication rule of 4 Dec 2026). For November we
-expect about +100k. The full strategy description is in
-[`docs/strategy.md`](docs/strategy.md).
-
-**EMA's FAQ of 4 Dec 2026 changes this.** EMA's engine limits each period's scheduled
-discharge and reserves by the SOC at its start. Under a replica of that rule this strategy
-falls to about 926k S$ per 30 days (Aug-Oct, maker), below Regulation only (1,230k), while a
-plan that keeps the SOC at or above 60 MWh makes about 1,528k. The numbers and the redesign
-they call for are in [`docs/strategy.md`](docs/strategy.md) and
-[`docs/market_model.md`](docs/market_model.md).
+The strategy in one paragraph: every period offers reserves at a price that always clears,
+on top of a planned energy schedule offered as fixed quantities that always clear, so the
+SOC path is known without feedback from EMA. A dynamic programme over SOC sets the energy
+from structural price forecasts that include our own price impact (the forecast offer stack
+is cleared by a replica of EMA's clearing LP with our offer inside), and values, at every
+start-of-period SOC, the Regulation and Contingency that EMA's engine would schedule there
+under its FAQ of 4 Dec 2026: discharge and reserves limited by the energy above 5 % (Q8/Q9),
+a charge counted negatively in the 100 MW rule (Q11/Q12), √0.85 efficiency each way (Q7).
+Because the FAQ leaves open whether Regulation is also limited by the headroom below 95 %,
+the default plan (`p_reg_two_sided = "maxmin"`) offers only what both readings schedule, so
+no reading cuts any offer. In walk-forward tests on August-October (maker) it earns
+1,414.6k S$ per 30 days under both readings of EMA's FAQ engine, against 1,230.1k for
+Regulation only and 926.0k for the pre-FAQ plan; if EMA confirms the one-sided reading,
+`p_reg_two_sided = 0` earns 1,561.1k (but 782.5k under the two-sided one). The full
+strategy description is in [`docs/strategy.md`](docs/strategy.md).
 
 The code is released under the MIT licence and archived on Zenodo; see Citation below. No
 competition data, and nothing derived from it, is stored in this repository (hackathon
@@ -43,7 +39,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt -r requirements-figures.txt
 
-# unit tests on small synthetic markets; no EMA data needed (260 passed, 25 skipped; about 10 minutes)
+# unit tests on small synthetic markets; no EMA data needed (NPASSED passed, 25 skipped; about 12 minutes)
 # (env -u keeps the slower data tests off even if BESSBID_DATA_DIR is set in your shell)
 env -u BESSBID_DATA_DIR python -m pytest -q
 
@@ -91,14 +87,15 @@ has these fingerprints, which `generate` writes to the manifest:
 
 | | SHA-256 |
 |---|---|
-| `submission.xlsx` | `d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` |
-| bid table (`table_sha256`, independent of the xlsx writer) | `d2799d4190f9df24a5c32edad4781b7d7e440536652a8940964ca9567199fd32` |
-| `submission.plan.csv` | `56b49064e7921091b4fb0304509d4ed77f8feba9a3fc77b4b65e8082c5eb5ca8` |
+| `submission.xlsx` | `1f4e24d50d2b8b1ddeeb0a760ae2b5129a862c0c5d029a80b715893b16de5938` |
+| bid table (`table_sha256`, independent of the xlsx writer) | `aebac2e1c9b0178d5ebde4bb727fcde825fece1404653556337070878b944b17` |
+| `submission.plan.csv` | `f610ea679952f479138652eadf7d8e1e0a7f3ed3381345231980d1d54e7c8213` |
 
-These follow EMA's timestamp notice of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`). Under
-the pre-notice reading (`stack_pub_rule = "column"`) the workbook was `c6260df2...d1a5`
-(plan `164bbefd...b3a5`); the energy MW (and so the Regulation MW) differ in 109 of 1440
-periods.
+These are the FAQ-aware default (`objective = "faq"`, `p_reg_two_sided = "maxmin"`) under
+EMA's timestamp notice of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`). With
+`p_reg_two_sided = 0` (for an EMA answer that Regulation is limited on the upward side only)
+the workbook is `231a334f...fbf55` (plan `295ab850...bdf9`). The pre-FAQ workbook
+(`objective = "legacy"`, `capacity_rule = "strict"`) was `d45c6e74...b0de`.
 
 Running with `--config config/default.toml` or with no `--config` gives the same bytes.
 
@@ -188,9 +185,9 @@ python/
 | `writer.py` | `write_submission(bids, template, out, cfg, month)` and `read_back(path)` |
 | `strategy.py` | the `Strategy` protocol, `register_strategy`, `get_strategy(name, options=...)`, `check_complete` |
 | `strategy_regulation.py` | `RegulationOnlyStrategy` (the fallback) |
-| `strategy_full.py` | `FullParams` (`from_mapping`), `plan_month(month, infoset, cfg, params) -> (bids, plan frame, info)`, `FullStrategy` (registered as `full`, the CLI default) |
+| `strategy_full.py` | `FullParams` (`from_mapping`), `plan_month(month, infoset, cfg, params) -> (bids, plan frame, info)`, `plan_config`, `FullStrategy` (registered as `full`, the CLI default) |
 | `engine.py` | EMA-replica clearing LP: `ClearingEngine`, `clear`, `clear_period`, `price_taker_clear`, `replicate`; `StackArrays`, `PeriodStack`, `BessOffer`, `ClearResult`; EMA's FAQ options: `faq_config`, `SocCaps`, `soc_caps`, `soc_cut` |
-| `planner.py` | `ValueModel` (forecast stack cleared with our own offer), `make_action_grid`, `action_values`, `dp_backward` / `dp_forward` / `dp_plan`, `dp_backward_ramp` / `dp_forward_ramp`, `soften_end_values` |
+| `planner.py` | `ValueModel` (forecast stack cleared with our own offer), `make_action_grid`, `action_values`, `dp_backward` / `dp_forward` / `dp_plan`, `dp_backward_ramp` / `dp_forward_ramp`, `soften_end_values`; FAQ objective: `FaqReserveModel`, `allocate`, `StageValues`, `ladder_prices` |
 | `soc.py` | SOC under every efficiency convention: `soc_paths`, `binding_soc`, `check_soc`, `y_bounds`, `y_terminal_min`, `SocIntervalTracker` (tested, not used by the shipped strategy); for the scenario configs `DeviationTracker` (extra bands around a planned path) and `regulation_cap` (Regulation sustainable from stored energy) |
 | `calendar.py` | `learn_calendar(infoset, cut) -> EventCalendar` (outage cycles, contingency and surge windows learned from data) |
 | `netdemand.py` | `NetDemandModel`: legal lead-2 h / 3 h net demand, day-ahead profile plus surge, error nodes |
@@ -240,8 +237,13 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
 
   | Key | Default | Meaning |
   |---|---|---|
-  | `capacity_rule` | `"strict"` | sum of \|energy MW\| + all AS MW <= 100 per period (`"max_side"`, `"physical"`: looser readings) |
-  | `soc_margin_mwh` | 2.0 | SOC margin inside 5-95 MWh kept by the planner |
+  | `capacity_rule` | `"faq"` | EMA's FAQ Q11/Q12: in each offered energy direction, signed energy MW + all AS MW <= 100, and <= 100 MW of energy each way (`"strict"`: sum of \|energy MW\| + all AS MW <= 100, the pre-FAQ rule; `"max_side"`, `"physical"`) |
+  | `offer_price_min`, `offer_price_max` | 0, 4500 | offer price bounds (FAQ Q14) |
+  | `[strategy.full] objective` | `"faq"` | `"faq"`: the stage values include the reserves EMA's FAQ engine schedules at each start-of-period SOC (Eq. (31)-(35)); `"legacy"`: the pre-FAQ objective |
+  | `[strategy.full] p_reg_two_sided` | `"maxmin"` | weight in [0, 1] of the two-sided Regulation reading, or `"maxmin"` (offer only what both readings schedule); 0 if EMA confirms the one-sided reading |
+  | `[strategy.full] faq_offer`, `faq_stack`, `plan_margin_mwh`, `soc_conventions` | `"one_sided"`, `"contingency"`, 0.5, `"auto"` | offered reserves (`"two_sided"`, `"union"`), the reserve stacked on Regulation, the SOC margin of the FAQ plan (MWh), the SOC conventions of the plan (sqrt only for `"faq"`) |
+  | `[strategy.full] no_charge_in_events` | not set | ban charging in event windows; not set = true for `"legacy"`, false for `"faq"` |
+  | `soc_margin_mwh` | 2.0 | SOC margin inside 5-95 MWh kept by the legacy planner (the FAQ plan uses `plan_margin_mwh` = 0.5) |
   | `terminal_soc_frac` | 0.5 | minimum SOC at the end of the month, under every convention |
   | `bess_ramp_mw` | 42.0 | largest change of the energy schedule per period (0 = no limit) |
   | `gate_closure_min` | 65 | information cut: data for period T must be available by T - 65 min |
