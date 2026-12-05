@@ -37,6 +37,10 @@ def event_spans(df):
     return spans
 
 
+def _wavg(v, w):
+    return round(float(np.average(v, weights=w)), 1) if len(v) else None
+
+
 def draw(df, name, day_fmt, day_step, annotate_event):
     fig, axes = plt.subplots(3, 1, figsize=(WIDTH["nature_2col"], 120 / 25.4), sharex=True,
                              gridspec_kw={"hspace": 0.28})
@@ -56,8 +60,11 @@ def draw(df, name, day_fmt, day_step, annotate_event):
     b.set_ylabel("Energy offer\n(MW)"); b.set_ylim(-105, 105); b.set_yticks([-100, -50, 0, 50, 100])
     b.set_yticklabels(["−100", "−50", "0", "50", "100"])
     # c: stored energy
-    c.step(df.ts + DT, df[TIGHT], where="pre", color=BATT, lw=1.2, label="All loss on discharge")
-    c.step(df.ts + DT, df[LOOSE], where="pre", color=NEUTRAL["muted"], lw=0.6, label="All loss on charge")
+    if "soc_faq" in df:  # the FAQ objective plans under EMA's square-root convention (FAQ Q7)
+        c.step(df.ts + DT, df["soc_faq"], where="pre", color=BATT, lw=1.2, label="Square-root split (FAQ Q7)")
+    else:
+        c.step(df.ts + DT, df[TIGHT], where="pre", color=BATT, lw=1.2, label="All loss on discharge")
+        c.step(df.ts + DT, df[LOOSE], where="pre", color=NEUTRAL["muted"], lw=0.6, label="All loss on charge")
     for y, lab in [(95, "95% limit"), (5, "5% limit")]:
         c.axhline(y, ls="--", lw=0.8, color=NEUTRAL["muted"], zorder=1)
         c.annotate(lab, (1, y), xycoords=("axes fraction", "data"), xytext=(2, 0), textcoords="offset points",
@@ -78,21 +85,24 @@ def draw(df, name, day_fmt, day_step, annotate_event):
         a.annotate("Outage-event window", (ev[0], 1), xycoords=("data", "axes fraction"), xytext=(3, -3),
                    textcoords="offset points", ha="left", va="top", fontsize=6, color=NEUTRAL["muted"])
         d19 = df[(df.ts.dt.day == 19) & (df.energy_mw > 0)]
-        sold = float((d19.energy_mw * 0.5).sum()); pk = d19.loc[d19.energy_mw.idxmax()]
-        b.annotate(f"{sold:.0f} MWh sold", (pk.ts + DT, pk.energy_mw), xytext=(4, 0), textcoords="offset points",
-                   ha="left", va="center", fontsize=6, color=BATT)
+        sold = float((d19.energy_mw * 0.5).sum())
+        if len(d19):
+            pk = d19.loc[d19.energy_mw.idxmax()]
+            b.annotate(f"{sold:.0f} MWh sold", (pk.ts + DT, pk.energy_mw), xytext=(4, 0), textcoords="offset points",
+                       ha="left", va="center", fontsize=6, color=BATT)
         direct_label(b, df.ts.iloc[0], 70, "Discharge", BATT, dx=2, ha="left")
         direct_label(b, df.ts.iloc[0], -70, "Charge", BATT, dx=2, ha="left", alpha=0.8)
         numbers = {"nov19_sold_mwh": round(sold, 1),
                    "nov19_price_at_sales_sgd_mwh": [round(float(v)) for v in d19.fc_day_ahead_E],
                    "nov19_max_forecast_sgd_mwh": round(float(df[df.ts.dt.day == 19].fc_day_ahead_E.max()), 1)}
     normal = df[~df.event.astype(bool)]
+    soc = "soc_faq" if "soc_faq" in df else TIGHT
     numbers.update({
         "charge_mwh_per_normal_day": round(float(-(normal.energy_mw.clip(upper=0)).sum() * 0.5 / normal.ts.dt.date.nunique()), 1),
         "discharge_mwh_per_normal_day": round(float((normal.energy_mw.clip(lower=0)).sum() * 0.5 / normal.ts.dt.date.nunique()), 1),
-        "mean_charge_price_sgd_mwh": round(float(np.average(normal.fc_day_ahead_E[normal.energy_mw < 0], weights=-normal.energy_mw[normal.energy_mw < 0])), 1),
-        "mean_discharge_price_sgd_mwh": round(float(np.average(normal.fc_day_ahead_E[normal.energy_mw > 0], weights=normal.energy_mw[normal.energy_mw > 0])), 1),
-        "soc_min_mwh": round(float(df[TIGHT].min()), 1), "soc_max_mwh": round(float(df[TIGHT].max()), 1),
+        "mean_charge_price_sgd_mwh": _wavg(normal.fc_day_ahead_E[normal.energy_mw < 0], -normal.energy_mw[normal.energy_mw < 0]),
+        "mean_discharge_price_sgd_mwh": _wavg(normal.fc_day_ahead_E[normal.energy_mw > 0], normal.energy_mw[normal.energy_mw > 0]),
+        "soc_min_mwh": round(float(df[soc].min()), 1), "soc_max_mwh": round(float(df[soc].max()), 1),
     })
     return fig, numbers
 

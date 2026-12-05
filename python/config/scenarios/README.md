@@ -12,6 +12,14 @@ cd python
     --config config/scenarios/<name>.toml
 ```
 
+**These are pre-FAQ scenarios.** Since EMA's FAQ of 4 Dec 2026 the default strategy uses
+the FAQ objective (`objective = "faq"`, the FAQ offered-MW rule `capacity_rule = "faq"`;
+[`../../docs/strategy.md`](../../docs/strategy.md), "FAQ-aware strategy"). Every file here
+therefore also sets `objective = "legacy"` and (except S3, which sets `physical`)
+`capacity_rule = "strict"`, so it reproduces the workbook and the numbers below. In the S4
+files `y_step` is now 1.0 grid-side MWh (the planning coordinate is Y = s0 + N), which gives
+the same 2 MW / 1.7 MW action grid as before.
+
 A scenario file holds only the keys it changes; everything else keeps the default of
 `config/default.toml`. Keys of different files do not overlap except where noted, so two
 answers can be combined by copying both files' keys into one file (see "Combining answers").

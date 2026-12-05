@@ -102,6 +102,11 @@ def test_reserve_model_hand_values():
     t = one.lookup(s61, chg20, False)
     assert v[s61, chg20] == pytest.approx(5 * t["R1"] + 10 * t["K1"])
     # every offer respects the signed row and the strict upward cap
+    union = FaqReserveModel(g, SQRT, p=0.5, offer="union")
+    for rk in (True, False):  # union: within the signed row only (a one-sided engine may cut it)
+        tb = union.tables[rk]
+        assert np.all(tb["oR"] + tb["oK"] <= np.maximum(100 - g.mw[None, :], 0) + 1e-9)
+        assert np.all(tb["oR"] == one.tables[rk]["oR"]) and np.all(tb["oK"] >= one.tables[rk]["oK"] - 1e-9)
     for m in (one, mm):
         for rk in (True, False):
             tb = m.tables[rk]
@@ -163,8 +168,9 @@ def test_plan_config_and_params():
     cfg = Config()
     pc = plan_config(cfg, FullParams())
     assert pc.efficiency_conventions == ((pytest.approx(ETA), pytest.approx(ETA)),)
-    assert pc.soc_margin_mwh == cfg.soc_margin_mwh
-    assert plan_config(cfg, FullParams(objective="legacy")) == cfg  # 'auto' keeps every convention
+    assert pc.soc_margin_mwh == 0.5  # the plan's margin (plan_margin_mwh)
+    assert plan_config(cfg, FullParams(plan_margin_mwh=None)).soc_margin_mwh == cfg.soc_margin_mwh
+    assert plan_config(cfg, FullParams(objective="legacy")) == cfg  # 'auto': every convention, cfg's margin
     assert plan_config(cfg, FullParams(plan_margin_mwh=0.5)).soc_margin_mwh == 0.5
     assert plan_config(cfg, FullParams(soc_conventions="all")).efficiency_conventions == cfg.efficiency_conventions
     for bad in (dict(objective="old"), dict(p_reg_two_sided=1.5), dict(p_reg_two_sided="max"),

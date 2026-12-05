@@ -25,7 +25,7 @@ from bessbid.strategy_full import FullParams, _allowed, _recharge_mask, plan_mon
 
 MONTH = "2026-08"
 CFG = Config()
-BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False)
+BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, no_charge_in_events=True)  # the ban the exception lifts
 
 
 def _calendar() -> EventCalendar:
@@ -101,7 +101,7 @@ def test_allowed_lifts_the_ban_only_where_cheap():
     ev = np.array([True, True, True, False])
     rech = np.array([True, True, False, False])
     price = np.array([300.0, 400.0, 100.0, 900.0])
-    p = FullParams(event_recharge="overnight", event_recharge_max_price=350.0)
+    p = FullParams(event_recharge="overnight", event_recharge_max_price=350.0, no_charge_in_events=True)
     A = _allowed(grid, ev, np.full(4, 1000.0), p, rech, price)
     assert A[0, chg].all()  # eligible and cheap
     assert not A[1, chg].any()  # eligible but too expensive
@@ -156,7 +156,7 @@ def test_recharge_plan_charges_only_where_eligible_and_keeps_every_rule(recharge
         assert offered_capacity(pb) <= CFG.power_mw + 1e-9
     steps = np.abs(np.diff(np.concatenate([[0.0], mw])))
     assert steps.max() <= CFG.bess_ramp_mw + 1e-9
-    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), plan_config(CFG, FullParams()), margin=CFG.soc_margin_mwh,
+    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), plan_config(CFG, FullParams()), margin=plan_config(CFG, FullParams()).soc_margin_mwh,
                   terminal_mwh=CFG.terminal_soc_frac * CFG.energy_mwh)
     assert c.ok, c.to_dict()
 

@@ -99,15 +99,16 @@ fixed_timestamp = "2026-11-01T00:00:00"   # workbook created/modified time (keep
 # pre-FAQ objective (13) with Regulation 100 - |x| (with capacity_rule = "strict" it
 # reproduces the pre-FAQ workbook).
 objective = "faq"
-p_reg_two_sided = 0.25           # weight of the two-sided Regulation reading, in [0, 1], or "maxmin"
+p_reg_two_sided = "maxmin"       # weight of the two-sided Regulation reading, in [0, 1], or "maxmin" (offer and value only what both readings schedule)
 faq_offer = "one_sided"          # reserve MW offered: "one_sided", "two_sided" or "union"
 faq_stack = "contingency"        # reserve stacked on Regulation where the SOC cap leaves room: "contingency", "primary", "none"
 soc_conventions = "auto"         # SOC limits of the plan: "faq" (sqrt split, FAQ Q7), "all", "auto" (faq/legacy)
-# plan_margin_mwh = 2.0          # SOC margin of the plan (MWh); default: soc_margin_mwh
+plan_margin_mwh = 0.5            # SOC margin of the FAQ objective's plan (MWh); legacy uses soc_margin_mwh
 charge_cap_mw = 50.0             # largest charge (MW); charging is banned inside event windows
 discharge_cap_mw = 50.0          # largest discharge outside event windows (MW)
 event_discharge_cap_mw = 100.0   # largest discharge inside event windows (MW)
-no_charge_in_events = true       # ban charging inside calendar event windows
+# no_charge_in_events = true     # ban charging inside calendar event windows; default "not set": true
+                                 # with objective "legacy", false with "faq" (a charge there also unlocks reserves)
 # Exception to that ban (docs/strategy.md, "Overnight recharge inside events"):
 # "none"; "overnight": charging allowed in the night hours of 19-day stress-cycle windows
 # (not where an 11-day window overlaps); "overnight_all": night hours of every event window.

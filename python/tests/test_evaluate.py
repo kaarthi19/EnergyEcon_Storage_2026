@@ -65,11 +65,15 @@ def test_evaluate_rows_and_uplift(world, md):
     assert len(one) == 2 + 6 + 2
     assert (one.loc[one.policy == "regulation", "uplift"].abs() < 1e-9).all()
     full = one[one.policy == "full"]
-    assert (full["breach_periods"] == 0).all()
+    # the FAQ objective plans under EMA's square-root convention only (FAQ Q7)
+    from bessbid.backtest import _resolve_conv, convention_label
+
+    sq = full[full["convention"] == convention_label(_resolve_conv("sqrt", CFG))]
+    assert len(sq) == 2 and (sq["breach_periods"] == 0).all()
+    assert sq["soc_min"].min() >= CFG.soc_min_mwh and sq["soc_max"].max() <= CFG.soc_max_mwh
     # always-clearing bids: revenue does not depend on the efficiency convention
     for mode, g in full.groupby("mode"):
         assert g["revenue"].max() - g["revenue"].min() < 1e-3
-        assert g["soc_min"].min() >= CFG.soc_min_mwh and g["soc_max"].max() <= CFG.soc_max_mwh
     allr = res[res["month"] == "ALL"]
     assert set(allr["policy"]) == {"regulation", "full", "pf_cap50"}
     assert (allr["months_positive"] <= 1).all()

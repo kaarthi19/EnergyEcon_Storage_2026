@@ -95,7 +95,7 @@ class FullParams:
     objective: str = "faq"
     #: weight of the two-sided Regulation reading (Eq. (27d)) in the expected stage value, in
     #: [0, 1]; or 'maxmin': offer only what both readings schedule and value that
-    p_reg_two_sided: float | str = 0.25
+    p_reg_two_sided: float | str = "maxmin"
     #: reserve MW offered: 'one_sided' (the allocation feasible under the one-sided rows, never
     #: cut there), 'two_sided' (feasible under both readings, never cut by any engine), 'union'
     #: (one-sided Regulation and the larger stacked reserve of the two)
@@ -107,17 +107,21 @@ class FullParams:
     #: split only, FAQ Q7), 'all' (every pair in cfg.efficiency_conventions) or 'auto' ('faq'
     #: with objective 'faq', 'all' with 'legacy')
     soc_conventions: str = "auto"
-    #: SOC margin of the plan (MWh), for the SOC limits and the reserve cap; None:
-    #: cfg.soc_margin_mwh
-    plan_margin_mwh: float | None = None
+    #: SOC margin of the FAQ objective's plan (MWh), for the SOC limits and the reserve cap;
+    #: None: cfg.soc_margin_mwh. The legacy objective always uses cfg.soc_margin_mwh. The SOC
+    #: path of always-clearing bids is exact under the sqrt convention, so the margin only
+    #: covers rounding of EMA's efficiency ("approximately 92.20 %", FAQ Q7)
+    plan_margin_mwh: float | None = 0.5
     #: largest charge MW (charging is banned inside events unless ``event_recharge`` allows it)
     charge_cap_mw: float = 50.0
     #: largest discharge MW outside event windows
     discharge_cap_mw: float = 50.0
     #: largest discharge MW inside event windows (19-day surge, 11-day outage)
     event_discharge_cap_mw: float = 100.0
-    #: ban charging in calendar event windows
-    no_charge_in_events: bool = True
+    #: ban charging in calendar event windows; None: True with the legacy objective, False with
+    #: the FAQ objective (there a charge that lifts the SOC also unlocks reserves; Aug-Oct
+    #: walk-forward: +10.3k per 30 days for 'maxmin', positive in every month)
+    no_charge_in_events: bool | None = None
     #: exception to that ban: 'none'; 'overnight': charging is allowed in the night hours of
     #: the 19-day stress-cycle windows (the cycle that carries the surge window), unless an
     #: 11-day window overlaps; 'overnight_all': in the night hours of every event window.
@@ -268,6 +272,13 @@ class FullParams:
         if len(h) != 2 or not all(0.0 <= float(x) <= 24.0 for x in h):
             raise ValueError("event_recharge_hours must be [start, end] with hours in 0..24")
 
+    @property
+    def charge_ban_in_events(self) -> bool:
+        """``no_charge_in_events`` resolved: None -> True (legacy) / False (FAQ objective)."""
+        if self.no_charge_in_events is None:
+            return self.objective == "legacy"
+        return bool(self.no_charge_in_events)
+
     @classmethod
     def from_mapping(cls, d: Mapping[str, Any]) -> "FullParams":
         """FullParams from a ``[strategy.full]`` config table; keys left out keep their
@@ -316,7 +327,7 @@ def _allowed(grid, ev: np.ndarray, margin: np.ndarray | None, p: FullParams,
     A = np.ones((n, grid.n_actions), bool)
     chg = mw < 0
     A[:, chg] = (-mw[chg] <= p.charge_cap_mw + 1e-9)[None, :]  # Eq. (18): charge cap
-    if p.no_charge_in_events:
+    if p.charge_ban_in_events:
         ban = np.asarray(ev, bool).copy()
         if rech is not None and price0 is not None:
             # Eq. (19a): overnight recharge exception in cheap night periods
@@ -697,14 +708,14 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
 
 def plan_config(cfg: Config, p: FullParams) -> Config:
     """The Config the plan keeps its SOC limits under: the square-root convention only (FAQ
-    Q7) when ``p.soc_conventions`` is 'faq' (or 'auto' with the FAQ objective), and the
-    plan's SOC margin."""
+    Q7) when ``p.soc_conventions`` is 'faq' (or 'auto' with the FAQ objective), and, with the
+    FAQ objective, the plan's SOC margin ``p.plan_margin_mwh``."""
     conv = p.soc_conventions if p.soc_conventions != "auto" else ("faq" if p.objective == "faq" else "all")
     out = cfg
     if conv == "faq":
         e = float(np.sqrt(cfg.round_trip_eff))
         out = out.replace(efficiency_conventions=((e, e),))
-    if p.plan_margin_mwh is not None:
+    if p.plan_margin_mwh is not None and p.objective == "faq":
         out = out.replace(soc_margin_mwh=float(p.plan_margin_mwh))
     return out
 

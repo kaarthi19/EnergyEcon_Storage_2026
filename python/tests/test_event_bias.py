@@ -30,7 +30,7 @@ from bessbid.strategy_full import FullParams, plan_month
 MONTH = "2026-09"  # the synthetic stacks start Jul 1 and lag 28 days: July cannot be backcast
 CUT = pd.Timestamp("2026-08-31")
 CFG = Config()
-BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False)
+BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, no_charge_in_events=True)  # the ban the exception lifts
 
 
 def _calendar() -> EventCalendar:
@@ -180,7 +180,7 @@ def test_bias_plan_keeps_every_rule_and_reports_the_correction(bias_plan):
         assert offered_capacity(pb) <= CFG.power_mw + 1e-9
     steps = np.abs(np.diff(np.concatenate([[0.0], mw])))
     assert steps.max() <= CFG.bess_ramp_mw + 1e-9
-    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), plan_config(CFG, FullParams()), margin=CFG.soc_margin_mwh,
+    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), plan_config(CFG, FullParams()), margin=plan_config(CFG, FullParams()).soc_margin_mwh,
                   terminal_mwh=CFG.terminal_soc_frac * CFG.energy_mwh)
     assert c.ok, c.to_dict()
 

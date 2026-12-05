@@ -329,7 +329,7 @@ class FaqReserveModel:
     ``offer`` decides the reserve MW we offer: ``one_sided`` (the allocation feasible under the
     strict one-sided rows, never cut by a one-sided engine), ``two_sided`` (feasible under both
     readings, never cut by any engine), ``union`` (Regulation of the one-sided allocation and
-    the larger stacked reserve of the two). The engine then schedules ``allocate`` of the rows
+    the larger stacked reserve of the two, within the signed row (7f)/(12f)). The engine then schedules ``allocate`` of the rows
     with the offers as upper bounds (an in-LP engine keeps the dearer product). ``p`` is the
     probability of the two-sided reading: the value per MW-price is (1 - p) x one-sided MW +
     p x two-sided MW. ``p = 'maxmin'`` offers ``two_sided`` and values the MW both readings
@@ -366,8 +366,9 @@ class FaqReserveModel:
                 oR, oK = R1, K1
             elif offer == "two_sided":
                 oR, oK = R2, K2
-            else:
-                oR, oK = R1, np.maximum(K1, K2)
+            else:  # one-sided Regulation, the larger stacked reserve, within the signed row (12f)
+                oR = R1
+                oK = np.minimum(np.maximum(K1, K2), np.maximum(P - x - R1, 0.0))
             r1 = allocate(A1, inf, rk, oR, oK, P)  # scheduled under the one-sided reading
             r2 = allocate(A1, A2, rk, oR, oK, P)  # scheduled under the two-sided reading
             self.tables[rk] = dict(oR=oR, oK=oK, R1=r1[0], K1=r1[1], R2=r2[0], K2=r2[1],

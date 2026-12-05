@@ -28,7 +28,8 @@ MONTH = "2026-08"
 CFG = Config()
 ETA = math.sqrt(0.85)
 BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False)
-PARAMS = FullParams(**BASE)
+#: the one-sided valuation (p = 0); the default ('maxmin') is tested below
+PARAMS = FullParams(**BASE, p_reg_two_sided=0.0)
 
 
 @pytest.fixture(scope="module")
@@ -55,13 +56,16 @@ def planned(world):
 
 @pytest.fixture(scope="module")
 def planned_maxmin(world):
-    return _plan(world, FullParams(**BASE, p_reg_two_sided="maxmin"))
+    p = FullParams(**BASE)
+    assert p.p_reg_two_sided == "maxmin" and p.plan_margin_mwh == 0.5  # the defaults
+    return _plan(world, p)
 
 
 def _check_offers(bids, frame, inf, two_sided: bool):
     check_complete(bids, MONTH)
     assert not errors(validate_table(to_table(bids), CFG, MONTH))
-    m = plan_config(CFG, PARAMS).soc_margin_mwh
+    m = inf["faq"]["soc_margin_mwh"]
+    assert m == 0.5
     S = frame["soc_faq_start"].to_numpy()
     for i, pb in enumerate(bids):
         assert offered_capacity(pb) <= 100 + 1e-9  # Eq. (12f)
@@ -84,7 +88,10 @@ def test_offers_follow_the_faq_rules(planned):
     bids, frame, inf = planned
     _check_offers(bids, frame, inf, two_sided=False)
     mw = frame["energy_mw"].to_numpy()
-    assert mw.min() >= -PARAMS.charge_cap_mw and (mw[frame["event"].to_numpy()] >= 0).all()
+    assert mw.min() >= -PARAMS.charge_cap_mw
+    assert PARAMS.charge_ban_in_events is False and FullParams(objective="legacy").charge_ban_in_events
+    ev = frame["event"].to_numpy()
+    assert (mw[ev] <= PARAMS.event_discharge_cap_mw).all() and (mw[~ev] <= PARAMS.discharge_cap_mw).all()
     # Contingency is offered on top of Regulation 100 while charging (FAQ Q11)
     chg = mw < 0
     assert chg.any() and (frame["stack_mw"].to_numpy()[chg] > 0).any()
@@ -159,6 +166,12 @@ def test_guard_everywhere_keeps_the_month_end_target(world):
     _check_offers(bids, frame, inf, two_sided=False)
     mw = frame["energy_mw"].to_numpy()
     assert set(frame["source"].to_numpy()[mw < 0]) <= {"guard", "guard_blocked"}
+
+
+def test_event_charging_ban_can_be_restored(world):
+    bids, frame, inf = _plan(world, FullParams(**BASE, no_charge_in_events=True))
+    mw = frame["energy_mw"].to_numpy()
+    assert (mw[frame["event"].to_numpy()] >= 0).all()
 
 
 def test_faq_objective_needs_the_faq_capacity_rule(world):

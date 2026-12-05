@@ -423,7 +423,8 @@ the two-sided reading (27d) also holds Regulation to A₂:
 The dearer product is served first, as the clearing LP does with two always-clearing offers.
 The offered MW (o_R, o_K) are (`faq_offer`) `one_sided`: alloc(∞, ∞, ∞), the most the
 one-sided rows schedule, so a one-sided engine never cuts them; `two_sided`: alloc(A₂, ∞, ∞),
-which no engine variant cuts; `union`: the one-sided R with the larger K of the two. Under
+which no engine variant cuts; `union`: the one-sided R with the larger K of the two, held
+to the signed row (min(max(K₁, K₂), P_max − x − R)), which a one-sided engine may cut. Under
 reading j the engine then schedules (R_j, K_j) = alloc(A₂ⱼ, o_R, o_K), with A₂₁ = ∞ and
 A₂₂ = A₂.
 
