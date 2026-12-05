@@ -16,7 +16,7 @@ def month_table(month=MONTH):
     bids = []
     for i, s in enumerate(month_slots(month)):
         if i % 48 == 6:
-            bids.append(energy_fixed(s.date, s.period, -40.0))
+            bids.append(energy_fixed(s.date, s.period, -40.0, regulation_mw=60.0))
         elif i % 48 == 30:
             bids.append(energy_curve(s.date, s.period, CFG, discharge=[(0, 30), (300, 20)], regulation=[(0, 50)]))
         else:
@@ -100,8 +100,38 @@ def test_row_count_and_order(good):
 def test_capacity_rule_modes(good):
     t = _mut(good, 0, price_1=10.0, quantity_1=-40.0, price_2=300.0, quantity_2=40.0)
     t.loc[3, "quantity_1"] = 60.0
-    assert "capacity" in codes(validate_table(t, CFG, MONTH))
+    assert "capacity" in codes(validate_table(t, Config(capacity_rule="strict"), MONTH))
     assert "capacity" not in codes(validate_table(t, Config(capacity_rule="max_side"), MONTH))
+    # FAQ rule (default): the discharge side 40 + 60 = 100 holds
+    assert "capacity" not in codes(validate_table(t, CFG, MONTH))
+    t.loc[3, "quantity_1"] = 60.1
+    assert "capacity" in codes(validate_table(t, CFG, MONTH))
+
+
+def test_faq_capacity_rule_charge_offsets_reserves(good):
+    """FAQ Q11: -40 MW of Energy with Regulation 100 and Contingency 40 is 100 MW net."""
+    t = _mut(good, 0, price_1=3000.0, quantity_1=-40.0)
+    t.loc[2, "price_1"], t.loc[2, "quantity_1"] = 0.01, 40.0
+    assert "capacity" not in codes(validate_table(t, CFG, MONTH))
+    assert "capacity" in codes(validate_table(t, Config(capacity_rule="strict"), MONTH))
+    t.loc[2, "quantity_1"] = 40.1
+    assert "capacity" in codes(validate_table(t, CFG, MONTH))
+    # each energy direction <= 100 (Q12), not their sum
+    t2 = _mut(good, 0, price_1=10.0, quantity_1=-100.0, price_2=300.0, quantity_2=100.0)
+    t2.loc[3, "quantity_1"] = np.nan
+    t2.loc[3, "price_1"] = np.nan
+    assert "product_capacity" not in codes(validate_table(t2, CFG, MONTH))
+    assert "product_capacity" in codes(validate_table(t2, Config(capacity_rule="strict"), MONTH))
+
+
+def test_price_bounds_follow_faq_q14(good):
+    """Default bounds [0, 4500] (FAQ Q14): a negative price and a price above 4500 fail."""
+    t = _mut(good, 0, price_1=-0.01, quantity_1=-10.0)
+    assert "price_bounds" in codes(validate_table(t, CFG, MONTH))
+    t = _mut(good, 0, price_1=4500.0, quantity_1=-10.0)
+    assert "price_bounds" not in codes(validate_table(t, CFG, MONTH))
+    t = _mut(good, 0, price_1=4500.01, quantity_1=-10.0)
+    assert "price_bounds" in codes(validate_table(t, CFG, MONTH))
 
 
 def test_missing_columns():

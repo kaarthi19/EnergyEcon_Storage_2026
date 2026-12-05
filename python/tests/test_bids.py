@@ -23,6 +23,7 @@ from bessbid.config import Config
 
 D = dt.date(2026, 11, 1)
 CFG = Config()
+STRICT = Config(capacity_rule="strict")
 
 
 def test_round_price():
@@ -68,17 +69,23 @@ def test_energy_fixed():
     d = energy_fixed(D, 30, 40)
     assert d.energy == (Band(CFG.discharge_floor_price, 40.0),)
     assert d.regulation == (Band(CFG.as_floor_price, 60.0),)
-    c = energy_fixed(D, 8, -33.33)
+    c = energy_fixed(D, 8, -33.33, STRICT)
     assert c.energy == (Band(CFG.charge_cap_price, -33.3),)
     assert c.regulation == (Band(CFG.as_floor_price, 66.7),)
-    assert offered_capacity(c) == pytest.approx(100.0)
+    assert offered_capacity(c, "strict") == pytest.approx(100.0)
     assert c.charge_mw == pytest.approx(33.3) and c.discharge_mw == 0
+    # FAQ rule (default): a charge does not displace Regulation (Q11/Q12)
+    cf = energy_fixed(D, 8, -33.33)
+    assert cf.regulation == (Band(CFG.as_floor_price, 100.0),)
+    assert offered_capacity(cf) == pytest.approx(100.0 - 33.3)
     n = energy_fixed(D, 8, -50, regulation_mw=None)
     assert n.regulation == ()
     z = energy_fixed(D, 8, 0)
     assert z.energy == () and z.regulation == (Band(CFG.as_floor_price, 100.0),)
     with pytest.raises(BidError):
-        energy_fixed(D, 8, -50, regulation_mw=60)
+        energy_fixed(D, 8, -50, STRICT, regulation_mw=60)
+    with pytest.raises(BidError):
+        energy_fixed(D, 8, 50, regulation_mw=60)
 
 
 def test_energy_curve_sorts_merges_and_checks():
@@ -95,7 +102,11 @@ def test_energy_curve_sorts_merges_and_checks():
     with pytest.raises(BidError, match="outside"):
         energy_curve(D, 1, CFG, discharge=[(5000, 1)])
     with pytest.raises(BidError, match="offered"):
-        energy_curve(D, 1, CFG, charge=[(10, 60)], discharge=[(300, 50)])
+        energy_curve(D, 1, STRICT, charge=[(10, 60)], discharge=[(300, 50)])
+    with pytest.raises(BidError, match="offered"):
+        energy_curve(D, 1, CFG, charge=[(10, 60)], discharge=[(300, 50)], regulation=[(0.01, 60)])
+    with pytest.raises(BidError, match="outside"):  # FAQ Q14: no negative prices
+        energy_curve(D, 1, CFG, charge=[(-1, 10)])
 
 
 def test_as_rules_and_clip():
@@ -119,7 +130,37 @@ def test_capacity_rules():
     assert offered_capacity(pb, "max_side") == 100
     assert offered_capacity(pb, "strict") == 140
     with pytest.raises(BidError):
-        make_period_bid(D, 1, CFG, energy=[(10, -40), (300, 40)], regulation=[(0, 60)])
+        make_period_bid(D, 1, STRICT, energy=[(10, -40), (300, 40)], regulation=[(0, 60)])
+
+
+def test_faq_offered_capacity_rule():
+    """Eq. (12f), FAQ Q11/Q12: per offered direction, signed energy + all AS <= 100; each
+    energy direction <= 100."""
+    q11 = make_period_bid(D, 1, CFG, energy=[(3000, -100)], regulation=[(0.01, 100)], contingency=[(0.01, 100)])
+    assert offered_capacity(q11) == pytest.approx(100.0)  # -100 + 200 (Q11's example)
+    assert offered_capacity(q11, "strict") == pytest.approx(300.0)
+    # charging 40 MW: Regulation 100 + Contingency 40 = 100 net
+    c = make_period_bid(D, 1, CFG, energy=[(3000, -40)], regulation=[(0.01, 100)], contingency=[(0.01, 40)])
+    assert offered_capacity(c) == pytest.approx(100.0)
+    with pytest.raises(BidError, match="offered"):
+        make_period_bid(D, 1, CFG, energy=[(3000, -40)], regulation=[(0.01, 100)], contingency=[(0.01, 40.1)])
+    # discharging 40 MW leaves 60 MW of reserves
+    d = make_period_bid(D, 1, CFG, energy=[(0.01, 40)], regulation=[(0.01, 60)])
+    assert offered_capacity(d) == pytest.approx(100.0)
+    with pytest.raises(BidError, match="offered"):
+        make_period_bid(D, 1, CFG, energy=[(0.01, 40)], regulation=[(0.01, 50)], primary=[(0.01, 10.1)])
+    # both directions (Q12): each <= 100, and the discharge side holds the reserves
+    both = make_period_bid(D, 1, CFG, energy=[(10, -60), (300, 60)], regulation=[(0.01, 40)])
+    assert offered_capacity(both) == pytest.approx(100.0)
+    with pytest.raises(BidError, match="offered"):
+        make_period_bid(D, 1, CFG, energy=[(10, -60), (300, 60)], regulation=[(0.01, 40.1)])
+    make_period_bid(D, 1, CFG, energy=[(10, -100), (300, 100)])  # 100 MW each way is allowed
+    with pytest.raises(BidError, match="Energy offers"):
+        make_period_bid(D, 1, CFG, energy=[(10, -100.1)])
+    # no energy: the reserves alone
+    assert offered_capacity(make_period_bid(D, 1, CFG, regulation=[(0.01, 60)], contingency=[(0.01, 40)])) == 100
+    with pytest.raises(BidError, match="offered"):
+        make_period_bid(D, 1, CFG, regulation=[(0.01, 60)], contingency=[(0.01, 40.1)])
 
 
 def test_table_roundtrip():

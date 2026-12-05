@@ -24,6 +24,7 @@ from bessbid.eventbias import OVERLAP, EventBias, backcast_residuals, event_keys
 from bessbid.forecast import Forecaster
 from bessbid.infoset import InfoSet
 from bessbid.soc import check_soc
+from bessbid.strategy_full import plan_config  # the SOC conventions of the plan (sqrt under the FAQ objective)
 from bessbid.strategy_full import FullParams, plan_month
 
 MONTH = "2026-09"  # the synthetic stacks start Jul 1 and lag 28 days: July cannot be backcast
@@ -176,10 +177,10 @@ def test_bias_plan_keeps_every_rule_and_reports_the_correction(bias_plan):
     mw = frame["energy_mw"].to_numpy()
     assert ((mw >= 0) | ~ev).all()  # the event charging ban is unchanged
     for pb in bids:
-        assert offered_capacity(pb, "strict") <= CFG.power_mw + 1e-9
+        assert offered_capacity(pb) <= CFG.power_mw + 1e-9
     steps = np.abs(np.diff(np.concatenate([[0.0], mw])))
     assert steps.max() <= CFG.bess_ramp_mw + 1e-9
-    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), CFG, margin=CFG.soc_margin_mwh,
+    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), plan_config(CFG, FullParams()), margin=CFG.soc_margin_mwh,
                   terminal_mwh=CFG.terminal_soc_frac * CFG.energy_mwh)
     assert c.ok, c.to_dict()
 

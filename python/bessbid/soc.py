@@ -14,8 +14,11 @@ SOC is ``s0 + eta_c_max * N_t``; the other side stays between s0 and the extreme
     feasible for all conventions  <=>  lo <= Y_t <= hi,   Y_t := s0 + eta_c_max * N_t
 
 i.e. the "all loss on discharge" convention (1, 0.85) is binding in every period. The
-planners work with ``Y`` (one state variable) and the checks here confirm the result
-under each convention separately.
+planners work with the coordinate ``Y = s0 + N`` (one state variable, :func:`plan_coord`),
+whose limits follow from the largest eta_c (:func:`y_bounds`); with the three-convention
+envelope (eta_c_max = 1) Y is the binding SOC itself. Under EMA's FAQ (Q7) the only
+convention is the sqrt split, and the SOC is s0 + sqrt(rte) (Y - s0) (:func:`faq_soc_of_y`).
+The checks here confirm the result under each convention separately.
 
 :class:`SocIntervalTracker` keeps a worst-case [N_lo, N_hi] interval for offers whose
 clearing is not known in advance (price-responsive bands): every band may clear or not,
@@ -40,6 +43,9 @@ __all__ = [
     "net_stored",
     "soc_paths",
     "binding_soc",
+    "plan_coord",
+    "binding_of_y",
+    "faq_soc_of_y",
     "SocCheck",
     "check_soc",
     "y_bounds",
@@ -81,20 +87,49 @@ def binding_soc(dis, chg, cfg: Config, s0: float | None = None) -> np.ndarray:
     return s0 + eta_c_range(cfg)[1] * net_stored(dis, chg, cfg)  # Eq. (15)
 
 
+def plan_coord(dis, chg, cfg: Config, s0: float | None = None) -> np.ndarray:
+    """The planner's coordinate Y_t = s0 + N_t (MWh; Eq. (15)): the grid-side stored energy.
+    It equals the binding SOC when the largest charge efficiency is 1 (the three-convention
+    envelope); in general the binding SOC is :func:`binding_of_y` of it."""
+    s0 = cfg.initial_soc_mwh if s0 is None else s0
+    return s0 + net_stored(dis, chg, cfg)
+
+
+def binding_of_y(y, cfg: Config, s0: float | None = None):
+    """Binding SOC s0 + eta_c_max (Y - s0) of planning coordinates ``y``."""
+    s0 = cfg.initial_soc_mwh if s0 is None else s0
+    return s0 + eta_c_range(cfg)[1] * (np.asarray(y, float) - s0)
+
+
+def faq_soc_of_y(y, cfg: Config, s0: float | None = None):
+    """SOC under EMA's convention (FAQ Q7: eta_c = eta_d = sqrt(rte)) of planning coordinates
+    ``y``: s0 + sqrt(rte) (Y - s0) (Eq. (31))."""
+    s0 = cfg.initial_soc_mwh if s0 is None else s0
+    return s0 + np.sqrt(cfg.round_trip_eff) * (np.asarray(y, float) - s0)
+
+
 def y_bounds(cfg: Config, margin: float | None = None) -> tuple[float, float]:
-    """Allowed range of Y with the planning margin."""
+    """Allowed range of the planning coordinate Y = s0 + N with the planning margin: SOC =
+    s0 + eta_c N must lie in [soc_min + m, soc_max - m] under every convention, and the
+    largest eta_c binds on both sides (Eq. (16))."""
     m = cfg.soc_margin_mwh if margin is None else margin
-    return cfg.soc_min_mwh + m, cfg.soc_max_mwh - m  # Eq. (16)
+    s0 = cfg.initial_soc_mwh
+    ec = eta_c_range(cfg)[1]
+    lo, hi = cfg.soc_min_mwh + m, cfg.soc_max_mwh - m
+    if not lo <= s0 <= hi:
+        raise ValueError("the initial SOC must lie inside the planning range")
+    return s0 + (lo - s0) / ec, s0 + (hi - s0) / ec  # Eq. (16)
 
 
 def y_terminal_min(cfg: Config, target_mwh: float | None = None, s0: float | None = None) -> float:
-    """Smallest end-of-month Y that leaves SOC >= target under every convention."""
+    """Smallest end-of-month planning coordinate Y that leaves SOC >= target under every
+    convention (Eq. (20))."""
     s0 = cfg.initial_soc_mwh if s0 is None else s0
     tgt = cfg.terminal_soc_frac * cfg.energy_mwh if target_mwh is None else target_mwh
     lo, hi = eta_c_range(cfg)
     if tgt <= s0:  # Eq. (20)
-        return tgt  # N < 0 is binding at eta_c_max, i.e. Y itself
-    return s0 + (tgt - s0) * hi / lo  # N > 0: the smallest SOC uses eta_c_min
+        return s0 + (tgt - s0) / hi  # N < 0: the lowest SOC uses eta_c_max
+    return s0 + (tgt - s0) / lo  # N > 0: the lowest SOC uses eta_c_min
 
 
 @dataclass
@@ -253,7 +288,7 @@ class DeviationTracker:
         dmax = hi_n - n
         if len(n):
             y_t = y_terminal_min(cfg, terminal_mwh, self.s0)
-            dmin[-1] = max(dmin[-1], (y_t - self.s0) / ec_hi - n[-1])
+            dmin[-1] = max(dmin[-1], (y_t - self.s0) - n[-1])  # Y = s0 + N
         # suffix bounds: a deviation at t persists to the end of the month
         self.lb = np.maximum.accumulate(dmin[::-1])[::-1] if len(n) else dmin
         self.ub = np.minimum.accumulate(dmax[::-1])[::-1] if len(n) else dmax

@@ -51,7 +51,7 @@ STRATEGY_TABLE = "strategy"
 #: ``max_side``: max(total charge MW, total discharge MW) + sum AS MW <= power_mw.
 #: ``physical``: the clearing engine's BESS rows, discharge MW + sum AS MW <= power_mw and
 #: charge MW + Regulation MW <= power_mw (Primary/Contingency may sit on top of charging).
-CAPACITY_RULES = ("strict", "max_side", "physical")
+CAPACITY_RULES = ("faq", "strict", "max_side", "physical")
 
 #: When does an offer-stack row become usable? (It is usable for the period starting at T
 #: iff that time <= T - gate_closure_min.)
@@ -126,12 +126,16 @@ class Config:
     #: Price used for always-clearing AS bands (0.01, not 0.00, for the same display reason;
     #: below every reserve price seen in training).
     as_floor_price: float = 0.01
-    #: Hard bounds the validator accepts for any offer price (SWEM limits, assumption).
-    offer_price_min: float = -4500.0
+    #: Bounds the builders and the validator accept for any offer price: EMA's FAQ Q14,
+    #: [0, 4500] S$/MWh inclusive, no negative prices.
+    offer_price_min: float = 0.0
     offer_price_max: float = 4500.0
 
     # ---- Template / rule interpretation ------------------------------------------------
-    capacity_rule: str = "strict"
+    #: Offered-MW rule (docs/formulation.md Eq. (12f)): "faq" (FAQ Q11/Q12: in each energy
+    #: direction offered, signed energy MW + all AS MW <= power_mw; each direction <= power_mw);
+    #: "strict" (sum |energy MW| + all AS MW <= power_mw), "max_side", "physical".
+    capacity_rule: str = "faq"
     #: MW quantities are rounded toward zero to this resolution, so rounding can never
     #: push an offer over the capacity limit.
     mw_resolution: float = 0.1

@@ -123,7 +123,7 @@ def perfect_foresight_plan(month: str, data: MarketData, cfg: Config | None = No
     else:
         acts, _, val = dp_plan(F, grid, s0, None, V_end)
     mw = grid.mw[acts]
-    bids = [energy_fixed(s.date, s.period, float(x), cfg, regulation_mw="fill", tag="pf") if x != 0
+    bids = [energy_fixed(s.date, s.period, float(x), cfg, regulation_mw=cfg.power_mw - abs(float(x)), tag="pf") if x != 0
             else regulation_only(s.date, s.period, cfg, tag="pf") for s, x in zip(slots, mw)]
     return bids, val
 

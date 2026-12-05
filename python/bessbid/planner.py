@@ -38,7 +38,7 @@ import pandas as pd
 
 from .config import Config
 from .engine import BessOffer, ClearingEngine, PeriodStack
-from .soc import eta_c_range, y_bounds
+from .soc import faq_soc_of_y, y_bounds
 
 __all__ = [
     "LEVELS",
@@ -57,6 +57,10 @@ __all__ = [
     "dp_plan",
     "NEG",
     "terminal_values",
+    "ladder_prices",
+    "FaqReserveModel",
+    "StageValues",
+    "allocate",
 ]
 
 #: Default signed energy ladder (MW) at which the forecast market is cleared with our offer.
@@ -117,15 +121,15 @@ def _quantum(unit_mw: float, res: float, kmax: int = 200) -> int:
 def make_action_grid(cfg: Config, max_charge_mw: float | None = None, max_discharge_mw: float | None = None,
                      y_step: float = 0.5, charge_step_mw: float | None = None,
                      margin: float | None = None) -> ActionGrid:
-    """Grid of exact actions. Charge MW per Y step is ``y_step / (h * eta_c_max)``, discharge
-    MW per Y step ``y_step * rte / (h * eta_c_max)``; steps are grouped so that the MW land on
-    ``cfg.mw_resolution`` (and on ``charge_step_mw`` for charging, if given)."""
+    """Grid of exact actions on the planning coordinate Y = s0 + N (:func:`bessbid.soc.plan_coord`).
+    Charge MW per Y step is ``y_step / h``, discharge MW per Y step ``y_step * rte / h``;
+    steps are grouped so that the MW land on ``cfg.mw_resolution`` (and on ``charge_step_mw``
+    for charging, if given). The Y grid holds s0 and spans the allowed range (Eq. (16))."""
     h, rte, res = cfg.period_hours, cfg.round_trip_eff, cfg.mw_resolution
-    ec = eta_c_range(cfg)[1]
     max_c = cfg.power_mw if max_charge_mw is None else max_charge_mw
     max_d = cfg.power_mw if max_discharge_mw is None else max_discharge_mw
-    c_unit = y_step / (h * ec)  # MW per Y step when charging (Eq. (14)-(15) with eta_c_max)
-    d_unit = y_step * rte / (h * ec)  # MW per Y step when discharging
+    c_unit = y_step / h  # MW per Y step when charging (Eq. (14)-(15): Y = s0 + N)
+    d_unit = y_step * rte / h  # MW per Y step when discharging
     kc = _quantum(c_unit, res)
     if charge_step_mw:
         kc = max(kc, int(round(charge_step_mw / c_unit)))
@@ -141,9 +145,11 @@ def make_action_grid(cfg: Config, max_charge_mw: float | None = None, max_discha
         mw.append(round(k * d_unit, 6))
         steps.append(-k)
         k += kd
-    lo, hi = y_bounds(cfg, margin)  # Eq. (16): the grid spans exactly the allowed Y range
-    n = int(np.floor((hi - lo) / y_step + 1e-9))
-    y = lo + y_step * np.arange(n + 1)
+    lo, hi = y_bounds(cfg, margin)  # Eq. (16): the grid spans the allowed Y range, through s0
+    s0 = cfg.initial_soc_mwh
+    k_lo = int(np.ceil((lo - s0) / y_step - 1e-9))
+    k_hi = int(np.floor((hi - s0) / y_step + 1e-9))
+    y = s0 + y_step * np.arange(k_lo, k_hi + 1)
     return ActionGrid(np.array(mw), np.array(steps, dtype=int), y, y_step)
 
 
@@ -184,13 +190,22 @@ class ValueModel:
     decision time; the forecast stacks are built with that decision time (the stack model
     enforces the publication cut) and an audit entry is recorded."""
 
-    def __init__(self, forecaster, cfg: Config | None = None, levels=LEVELS, reg_price: float | None = None):
+    def __init__(self, forecaster, cfg: Config | None = None, levels=LEVELS, reg_price: float | None = None,
+                 offer_mode: str = "strict", stack: str | None = None):
         self.fc = forecaster
         self.cfg = cfg or forecaster.cfg
         self.levels = np.asarray(levels, float)
         if 0.0 not in set(self.levels.tolist()):
             raise ValueError("levels must contain 0")
+        if offer_mode not in ("strict", "faq"):
+            raise ValueError("offer_mode must be 'strict' or 'faq'")
+        if stack not in (None, "P", "C"):
+            raise ValueError("stack must be None, 'P' or 'C'")
         self.reg_price = self.cfg.as_floor_price if reg_price is None else reg_price
+        #: 'strict': energy x plus Regulation 100 - |x|; 'faq': Regulation min(100, 100 - x)
+        #: and, while charging, the stacked reserve ``stack`` = |x| (FAQ Q11/Q12, Eq. (32))
+        self.offer_mode = offer_mode
+        self.stack = stack
         self.engine = ClearingEngine(self.cfg, warm_start=False)
         self.n_solves = 0
 
@@ -202,9 +217,15 @@ class ValueModel:
             e = ((cfg.charge_cap_price, float(x)),)
         else:
             e = ()
-        q = cfg.power_mw - abs(x)
+        if self.offer_mode == "strict":
+            q = cfg.power_mw - abs(x)
+            r = ((self.reg_price, q),) if q > 0 else ()
+            return BessOffer(energy=e, regulation=r)
+        q = min(cfg.power_mw, cfg.power_mw - x)
         r = ((self.reg_price, q),) if q > 0 else ()
-        return BessOffer(energy=e, regulation=r)
+        k = ((cfg.as_floor_price, -float(x)),) if (x < 0 and self.stack) else ()
+        return BessOffer(energy=e, regulation=r, primary=k if self.stack == "P" else (),
+                         contingency=k if self.stack == "C" else ())
 
     def ladder(self, Ts, decision_times, nd, outage, kind: str = "plan", nodes=None,
                inputs_time=None) -> dict:
@@ -264,6 +285,131 @@ class ValueModel:
 
     def values(self, lad: dict, grid: ActionGrid) -> np.ndarray:
         return action_values(lad["E"], lad["R"], self.levels, grid.mw, self.cfg)
+
+
+# --------------------------------------------------------------------------------------
+# Reserve values under EMA's FAQ rules (state-dependent stage values)
+# --------------------------------------------------------------------------------------
+
+
+def ladder_prices(M: np.ndarray, levels, mw: np.ndarray) -> np.ndarray:
+    """Ladder prices ``M`` (n_periods, n_levels) interpolated at the actions: (n, n_actions)."""
+    lv = np.asarray(levels, float)
+    M = np.atleast_2d(np.asarray(M, float))
+    return np.stack([np.interp(np.asarray(mw, float), lv, m) for m in M])
+
+
+def allocate(A1, A2, r_first, o_r=np.inf, o_k=np.inf, pmax: float = 100.0):
+    """Reserve MW (R, K) that an engine schedules, Eq. (33): Regulation R and one stacked
+    reserve K (Contingency or Primary) share the room ``A1`` of the signed row (7f) and the
+    upward SOC row (24); Regulation alone is also held to ``A2`` (the down row (27d), ``inf``
+    under the one-sided reading); each product is at most ``pmax`` and at most its offer
+    (``o_r``, ``o_k``). The dearer product is served first (``r_first``: Regulation), which is
+    what the clearing LP does with two always-clearing offers."""
+    A1 = np.maximum(A1, 0.0)
+    if r_first:
+        R = np.minimum(np.minimum(np.minimum(A1, A2), o_r), pmax)
+        K = np.minimum(np.minimum(A1 - R, o_k), pmax)
+    else:
+        K = np.minimum(np.minimum(A1, o_k), pmax)
+        R = np.minimum(np.minimum(np.minimum(A1 - K, A2), o_r), pmax)
+    return np.maximum(R, 0.0), np.maximum(K, 0.0)
+
+
+class FaqReserveModel:
+    """Reserve MW and their expected value for every (start state, energy action) of an
+    :class:`ActionGrid`, under EMA's FAQ rules (``docs/formulation.md`` Eq. (31)-(35)).
+
+    The start-of-period SOC of a state is the FAQ's sqrt-convention SOC of the planning
+    coordinate (:func:`bessbid.soc.faq_soc_of_y`). For action x (d = max(x, 0), g = max(-x, 0))::
+
+        A1 = min(P - x, (S - S_min - m) eta / h - d)                  signed row (7f), strict up row (24)
+        A2 = (S_max - m - S) / (eta h) + d / eta^2 - g                down row (27d), two-sided reading
+
+    ``offer`` decides the reserve MW we offer: ``one_sided`` (the allocation feasible under the
+    strict one-sided rows, never cut by a one-sided engine), ``two_sided`` (feasible under both
+    readings, never cut by any engine), ``union`` (Regulation of the one-sided allocation and
+    the larger stacked reserve of the two). The engine then schedules ``allocate`` of the rows
+    with the offers as upper bounds (an in-LP engine keeps the dearer product). ``p`` is the
+    probability of the two-sided reading: the value per MW-price is (1 - p) x one-sided MW +
+    p x two-sided MW. ``p = 'maxmin'`` offers ``two_sided`` and values the MW both readings
+    schedule (they are equal). ``stack=False`` offers no stacked reserve."""
+
+    def __init__(self, grid: ActionGrid, cfg: Config, p="maxmin", offer: str = "one_sided",
+                 stack: bool = True, margin: float | None = None):
+        if offer not in ("one_sided", "two_sided", "union"):
+            raise ValueError("offer must be 'one_sided', 'two_sided' or 'union'")
+        if p == "maxmin":
+            offer, w2 = "two_sided", 1.0
+        else:
+            w2 = float(p)
+            if not 0.0 <= w2 <= 1.0:
+                raise ValueError("p must be in [0, 1] or 'maxmin'")
+        self.p, self.offer, self.w2 = p, offer, w2
+        m = cfg.soc_margin_mwh if margin is None else margin
+        h, P = cfg.period_hours, cfg.power_mw
+        eta = float(np.sqrt(cfg.round_trip_eff))
+        self.soc = faq_soc_of_y(grid.y, cfg)  # Eq. (31): start-of-period SOC of each state
+        S = self.soc[:, None]
+        x = np.asarray(grid.mw, float)[None, :]
+        d, g = np.clip(x, 0, None), np.clip(-x, 0, None)
+        U = np.maximum(S - cfg.soc_min_mwh - m, 0.0) * eta / h  # Eq. (24) with margin
+        A1 = np.maximum(np.minimum(P - x, U - d), 0.0)  # Eq. (7f), (24)
+        A2 = np.maximum(np.maximum(cfg.soc_max_mwh - m - S, 0.0) / (eta * h) + d / eta ** 2 - g, 0.0)  # (27d)
+        inf = np.full(A1.shape, np.inf)
+        kcap = np.inf if stack else 0.0
+        self.tables = {}
+        for rk in (True, False):
+            R1, K1 = allocate(A1, inf, rk, o_k=kcap, pmax=P)
+            R2, K2 = allocate(A1, A2, rk, o_k=kcap, pmax=P)
+            if offer == "one_sided":
+                oR, oK = R1, K1
+            elif offer == "two_sided":
+                oR, oK = R2, K2
+            else:
+                oR, oK = R1, np.maximum(K1, K2)
+            r1 = allocate(A1, inf, rk, oR, oK, P)  # scheduled under the one-sided reading
+            r2 = allocate(A1, A2, rk, oR, oK, P)  # scheduled under the two-sided reading
+            self.tables[rk] = dict(oR=oR, oK=oK, R1=r1[0], K1=r1[1], R2=r2[0], K2=r2[1],
+                                   Rw=(1 - w2) * r1[0] + w2 * r2[0], Kw=(1 - w2) * r1[1] + w2 * r2[1])
+
+    def stage(self, piR: np.ndarray, piK: np.ndarray, key: str = "w") -> np.ndarray:
+        """Expected reserve value per hour (S$/h) of one period, (n_states, n_actions), for
+        reserve prices ``piR``, ``piK`` (n_actions,) at the actions (Eq. (34))."""
+        rk = np.asarray(piR) >= np.asarray(piK)
+        a, b = self.tables[True], self.tables[False]
+        R = np.where(rk[None, :], a["R" + key], b["R" + key])
+        K = np.where(rk[None, :], a["K" + key], b["K" + key])
+        return piR[None, :] * R + piK[None, :] * K
+
+    def lookup(self, s: int, a: int, r_first: bool) -> dict:
+        """Offers and scheduled MW of state ``s`` and action ``a``: oR, oK, R1, K1, R2, K2, Rw, Kw."""
+        t = self.tables[bool(r_first)]
+        return {k: float(v[s, a]) for k, v in t.items()}
+
+
+class StageValues:
+    """State-dependent stage values F[t] (n_states, n_actions) of Eq. (34), computed on demand
+    so that a month of them is never held in memory: ``base`` (n, n_actions) holds the energy
+    term and the action costs; the reserve term comes from a :class:`FaqReserveModel` at the
+    period's reserve prices ``piR``, ``piK`` (n, n_actions)."""
+
+    ndim = 3
+
+    def __init__(self, base: np.ndarray, piR: np.ndarray, piK: np.ndarray, model: FaqReserveModel,
+                 hours: float):
+        self.base, self.piR, self.piK, self.model, self.h = base, piR, piK, model, hours
+        self.shape = (base.shape[0], len(model.soc), base.shape[1])
+
+    def __len__(self) -> int:
+        return self.shape[0]
+
+    def __getitem__(self, t: int) -> np.ndarray:
+        return self.base[t][None, :] + self.h * self.model.stage(self.piR[t], self.piK[t])
+
+    def rows(self, idx) -> "StageValues":
+        idx = np.asarray(idx)
+        return StageValues(self.base[idx], self.piR[idx], self.piK[idx], self.model, self.h)
 
 
 # --------------------------------------------------------------------------------------

@@ -1,5 +1,13 @@
+# Pre-FAQ scenario (EMA's FAQ of 4 Dec 2026 supersedes it): the legacy objective and the strict
+# offered-MW rule, so the workbook reproduces the fingerprint in README.md.
 # S9: EMA limits offer prices to the training maximum (about 2058 S$/MWh). The always-
 # clearing charge band is priced at 2058. See README.md.
 [offers]
 charge_cap_price = 2058.0
 offer_price_max = 2058.0
+
+[rules]
+capacity_rule = "strict"
+
+[strategy.full]
+objective = "legacy"

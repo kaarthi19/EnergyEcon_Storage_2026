@@ -1,3 +1,5 @@
+# Pre-FAQ scenario (EMA's FAQ of 4 Dec 2026 supersedes it): the legacy objective and the strict
+# offered-MW rule, so the workbook reproduces the fingerprint in README.md.
 # S4: EMA confirms all of the 85 % loss is on charge (eta_c = 0.85, eta_d = 1).
 # Plan SOC under this convention only. The SOC grid step is 0.85 MWh so that charge steps
 # are 2 MW and discharge steps 1.7 MW, and the margin (2.5 MWh) puts the initial 50 MWh on
@@ -7,4 +9,8 @@ efficiency_conventions = [[0.85, 1.0]]
 soc_margin_mwh = 2.5
 
 [strategy.full]
-y_step = 0.85
+objective = "legacy"
+y_step = 1.0                     # grid-side MWh (Y = s0 + N): 2 MW charge / 1.7 MW discharge steps
+
+[rules]
+capacity_rule = "strict"

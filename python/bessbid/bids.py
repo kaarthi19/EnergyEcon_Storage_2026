@@ -187,8 +187,21 @@ def normalize_bands(bands, cfg: Config, product: str) -> tuple[Band, ...]:
     return tuple(out)
 
 
-def offered_capacity(pb: PeriodBid, rule: str = "strict") -> float:
-    """Combined MW offered in a period under a capacity-rule reading."""
+def offered_capacity(pb: PeriodBid, rule: str = "faq") -> float:
+    """Combined MW offered in a period under a capacity-rule reading.
+
+    ``faq`` (EMA's FAQ Q11/Q12, Eq. (12f)): in each energy direction that is offered, the
+    signed energy MW of that direction plus every AS MW; with no energy offer, the AS MW. A
+    charge therefore offsets upward MW (-100 MW of Energy with 200 MW of reserves is 100 MW),
+    and a bid with both directions is held to its discharge side (the conservative reading of
+    "net sum" when either direction may be scheduled)."""
+    if rule == "faq":
+        sides = []
+        if pb.discharge_mw > 0:
+            sides.append(pb.discharge_mw + pb.as_mw)
+        if pb.charge_mw > 0:
+            sides.append(pb.as_mw - pb.charge_mw)
+        return max(sides) if sides else pb.as_mw
     if rule == "strict":
         return sum(abs(b.mw) for b in pb.energy) + pb.as_mw
     if rule == "max_side":
@@ -201,14 +214,18 @@ def offered_capacity(pb: PeriodBid, rule: str = "strict") -> float:
 
 
 def check_capacity(pb: PeriodBid, cfg: Config) -> None:
-    """Eq. (12) of ``docs/formulation.md``: offered MW within the rating (per ``capacity_rule``)."""
+    """Eq. (12) / (12f) of ``docs/formulation.md``: offered MW within the rating (per
+    ``capacity_rule``), and each product (each energy direction under ``faq``) within it."""
     tot = offered_capacity(pb, cfg.capacity_rule)
     if tot > cfg.power_mw + 1e-9:
         raise BidError(
             f"{pb.date} P{pb.period}: offered {tot:.3f} MW > {cfg.power_mw} MW ({cfg.capacity_rule} rule)"
         )
     for name, offer in pb.offers().items():
-        s = sum(abs(b.mw) for b in offer)
+        if name == "Energy" and cfg.capacity_rule == "faq":
+            s = max(pb.charge_mw, pb.discharge_mw)  # FAQ Q12: at most 100 MW in each direction
+        else:
+            s = sum(abs(b.mw) for b in offer)
         if s > cfg.power_mw + 1e-9:
             raise BidError(f"{pb.date} P{pb.period}: {name} offers {s} MW > {cfg.power_mw} MW")
 
@@ -286,7 +303,8 @@ def energy_fixed(date, period: int, mw: float, cfg: Config | None = None,
                  regulation_mw: float | str | None = "fill", tag: str = "energy_fixed") -> PeriodBid:
     """Always-clearing energy offer of ``mw`` (> 0 discharge at the floor price, < 0 charge
     at the cap price), plus Regulation at the AS floor price. ``regulation_mw='fill'`` uses
-    the headroom left by the capacity rule; a number sets it; None or 0 offers none."""
+    the headroom left by the capacity rule (``faq``: 100 - discharge MW, 100 while charging;
+    otherwise 100 - |MW|); a number sets it; None or 0 offers none."""
     cfg = cfg or Config()
     e = []
     if mw > 0:
@@ -295,7 +313,10 @@ def energy_fixed(date, period: int, mw: float, cfg: Config | None = None,
         e = [(cfg.charge_cap_price, mw)]
     e_mw = abs(round_mw(mw, cfg.mw_resolution))
     if regulation_mw == "fill":
-        reg = max(0.0, cfg.power_mw - e_mw)
+        if cfg.capacity_rule == "faq":  # Eq. (12f): a charge does not displace Regulation
+            reg = max(0.0, cfg.power_mw - max(round_mw(mw, cfg.mw_resolution), 0.0))
+        else:
+            reg = max(0.0, cfg.power_mw - e_mw)
     else:
         reg = float(regulation_mw or 0.0)
     r = [(cfg.as_floor_price, reg)] if reg > 0 else []

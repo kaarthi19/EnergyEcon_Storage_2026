@@ -1,4 +1,12 @@
+# Pre-FAQ scenario (EMA's FAQ of 4 Dec 2026 supersedes it): the legacy objective and the strict
+# offered-MW rule, so the workbook reproduces the fingerprint in README.md.
 # S2: EMA penalises (or disqualifies for) SOC breaches -> keep a wider SOC margin.
 # 6 MWh inside 5-95 % under every efficiency convention (default 2 MWh). See README.md.
 [bess]
 soc_margin_mwh = 6.0
+
+[rules]
+capacity_rule = "strict"
+
+[strategy.full]
+objective = "legacy"

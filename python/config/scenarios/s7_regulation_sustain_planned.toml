@@ -1,8 +1,14 @@
+# Pre-FAQ scenario (EMA's FAQ of 4 Dec 2026 supersedes it): the legacy objective and the strict
+# offered-MW rule, so the workbook reproduces the fingerprint in README.md.
 # S7: as s7_regulation_sustain_posthoc.toml, but the SOC programme values the capped
 # Regulation, so it keeps the SOC where Regulation is sustainable. See README.md.
 [strategy.full]
+objective = "legacy"
 regulation_soc_rule = "planned"
 regulation_sustain_h = 0.5
 
 [strategy.regulation]
 mw = 76.5
+
+[rules]
+capacity_rule = "strict"

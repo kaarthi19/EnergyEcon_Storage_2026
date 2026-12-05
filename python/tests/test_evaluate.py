@@ -68,7 +68,7 @@ def test_evaluate_rows_and_uplift(world, md):
     assert (full["breach_periods"] == 0).all()
     # always-clearing bids: revenue does not depend on the efficiency convention
     for mode, g in full.groupby("mode"):
-        assert g["revenue"].nunique() == 1
+        assert g["revenue"].max() - g["revenue"].min() < 1e-3
         assert g["soc_min"].min() >= CFG.soc_min_mwh and g["soc_max"].max() <= CFG.soc_max_mwh
     allr = res[res["month"] == "ALL"]
     assert set(allr["policy"]) == {"regulation", "full", "pf_cap50"}

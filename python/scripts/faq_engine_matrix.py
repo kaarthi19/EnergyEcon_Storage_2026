@@ -7,6 +7,8 @@ from EMA's confidential data):
     python scripts/faq_engine_matrix.py plan --data-dir D --work-dir W --out O --name default \
         --config config/default.toml
     python scripts/faq_engine_matrix.py plan ... --name band60 --band 60      # SOC band [60, 95]
+    python scripts/faq_engine_matrix.py plan ... --name x --variant p0:p_reg_two_sided=0 \
+        --variant pmm:p_reg_two_sided=maxmin        # several FullParams sets, ladders shared
 
     # 2. settle every planned strategy and the probes under every engine variant
     python scripts/faq_engine_matrix.py matrix --data-dir D --work-dir W --out O
@@ -99,6 +101,26 @@ def _check_out(out: Path, data_dir: str) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
+def _value(v: str):
+    """A --variant value: number, true/false, or string."""
+    if v.lower() in ("true", "false"):
+        return v.lower() == "true"
+    try:
+        return float(v)
+    except ValueError:
+        return v
+
+
+def parse_variant(spec: str) -> tuple[str, dict]:
+    """``NAME:key=value,key=value`` -> (NAME, {key: value}) (FullParams overrides)."""
+    name, _, rest = spec.partition(":")
+    kv = {}
+    for item in filter(None, rest.split(",")):
+        k, v = item.split("=", 1)
+        kv[k.strip()] = _value(v.strip())
+    return name, kv
+
+
 def cmd_plan(a) -> int:
     from bessbid.infoset import InfoSet
     from bessbid.strategy_full import FullParams, plan_month
@@ -106,7 +128,28 @@ def cmd_plan(a) -> int:
     out = Path(a.out)
     _check_out(out, a.data_dir)
     cfg = load_config(a.config)
-    params = FullParams.from_mapping(load_strategy_options(a.config).get("full", {}))
+    base = load_strategy_options(a.config).get("full", {})
+    if a.variant:  # several parameter sets planned in one process, sharing the forecast ladders
+        if a.band is not None:
+            raise SystemExit("--variant and --band cannot be combined")
+        sets = [(n, FullParams.from_mapping({**base, **kv})) for n, kv in map(parse_variant, a.variant)]
+        ds = io.load_all(a.data_dir, a.work_dir)
+        for month in a.month:
+            mcfg = cfg.replace(month=month)
+            cache: dict = {}
+            for name, params in sets:
+                t0 = time.perf_counter()
+                info = InfoSet.from_dataset(ds, mcfg)
+                bids, frame, pinfo = plan_month(month, info, mcfg, params, cache=cache)
+                info.assert_no_leak()
+                pdir = out / "plans" / name
+                pdir.mkdir(parents=True, exist_ok=True)
+                to_table(bids).to_parquet(pdir / f"{month}.parquet")
+                frame.to_csv(pdir / f"{month}.plan.csv")
+                (pdir / f"{month}.info.json").write_text(json.dumps(pinfo, indent=2, default=str))
+                print(f"{name} {month}: planned in {time.perf_counter() - t0:.0f}s", flush=True)
+        return 0
+    params = FullParams.from_mapping(base)
     lift = 0.0
     if a.band is not None:
         b = float(a.band)
@@ -330,6 +373,8 @@ def main(argv=None) -> int:
         if name == "plan":
             p.add_argument("--name", required=True)
             p.add_argument("--band", type=float, default=None)
+            p.add_argument("--variant", action="append", default=None,
+                           help="NAME:key=value,... FullParams overrides; repeatable (shares the ladders)")
             p.add_argument("--month", nargs="+", default=list(PSEUDO_MONTHS))
         elif name == "matrix":
             p.add_argument("--month", nargs="+", default=list(PSEUDO_MONTHS))

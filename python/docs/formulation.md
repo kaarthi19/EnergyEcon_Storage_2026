@@ -6,7 +6,7 @@ This note states the two optimisation models in `bessbid`:
    that the backtest and the planner's price forecasts use; and
 2. the **bid planner** (`bessbid/planner.py`, `bessbid/soc.py`, `bessbid/strategy_full.py`), a
    dynamic programme over the battery's state of charge that sets the November energy
-   schedule.
+   schedule and, under EMA's FAQ rules, the reserves offered with it (Eq. (31)–(35)).
 
 Equation numbers match the `# Eq. (n)` comments in the code. Units are in
 [`units.md`](units.md): MW for power, MWh for energy and SOC, S$/MWh for prices, and a trading
@@ -226,7 +226,9 @@ as does any non-finite input. A solve takes about 0.4 ms; the November plan need
 
 The planner chooses, for every period t of the month, a signed energy action x_t (MW;
 x > 0 discharges, x < 0 charges). The bid for period t is x_t as one fixed energy band that
-always clears (discharge at 0.01, charge at 3000), plus Regulation 100 − |x_t| at 0.01.
+always clears (discharge at 0.01, charge at 3000), plus reserves at 0.01: under the legacy
+objective (13) Regulation 100 − |x_t|; under the FAQ objective (the default, (31)–(35))
+the Regulation and stacked reserve that the SOC at the start of t supports.
 Because every band clears, the SOC path is known without feedback from EMA.
 
 ### Offered-capacity rule (strict reading)
@@ -237,6 +239,20 @@ In every period, for every bid:
 
 With one energy band and Regulation filling the rest, (12) holds with equality:
 |x_t| + (100 − |x_t|) = 100. `bids.check_capacity` enforces (12) for every bid built.
+
+**FAQ reading (default, `capacity_rule = "faq"`).** EMA's FAQ (Q11, Q12) counts a charge with
+a negative sign and limits each energy direction separately. With D, G the offered discharge
+and charge MW and Q_k the offered MW of reserve k, the builders and the validator require, for
+every energy direction that is offered,
+
+    D + Σ_k Q_k ≤ P_max  (if D > 0),   −G + Σ_k Q_k ≤ P_max  (if G > 0),   Σ_k Q_k ≤ P_max  (if D = G = 0),
+    D ≤ P_max,   G ≤ P_max                                                                (12f)
+
+so −100 MW of Energy with 200 MW of reserves is allowed (Q11's example). A bid that offers
+both directions is held to its discharge side, the conservative reading of Q11's "net sum"
+when either direction may be scheduled. Offer prices must lie in [0, 4500] S$/MWh (Q14;
+`offer_price_min`, `offer_price_max`). The legacy objective below satisfies (12) and hence
+(12f); the FAQ objective uses (12f).
 
 ### Action values with price impact
 
@@ -261,21 +277,26 @@ EMA has not said how the 85 % round-trip loss is split. For a convention (η_c, 
 
     SOC_t = SOC_{t−1} + h (η_c · chg_t − dis_t / η_d),   chg_t = max(−x_t, 0),  dis_t = max(x_t, 0)   (14)
 
-Write N_t = h Σ_{τ≤t} (chg_τ − dis_τ / η). Then SOC_t = s_0 + η_c N_t for every convention.
-SOC is linear in η_c, so the extremes over the three conventions (all loss on charge, square
-root split, all loss on discharge) sit at η_c,max = 1. The planner's state is the binding SOC
+Write N_t = h Σ_{τ≤t} (chg_τ − dis_τ / η), the grid-side stored energy. Then SOC_t = s_0 +
+η_c N_t for every convention. The planner's state is the planning coordinate
 
-    Y_t = s_0 + η_c,max · N_t                                                            (15)
+    Y_t = s_0 + N_t                                                                      (15)
 
-and one bound on Y_t covers every convention:
+SOC is linear in η_c, so over the conventions in the plan the highest and the lowest SOC both
+use the largest charge efficiency η_c,max, and one bound on Y_t covers every convention:
 
-    SOC_min + m ≤ Y_t ≤ SOC_max − m   ⇔   SOC_min + m ≤ SOC_t ≤ SOC_max − m for every convention   (16)
+    s_0 + (SOC_min + m − s_0) / η_c,max ≤ Y_t ≤ s_0 + (SOC_max − m − s_0) / η_c,max
+        ⇔   SOC_min + m ≤ SOC_t ≤ SOC_max − m for every convention                         (16)
 
-with SOC_min = 5 MWh, SOC_max = 95 MWh and margin m = `soc_margin_mwh` = 2 MWh.
+with SOC_min = 5 MWh, SOC_max = 95 MWh and margin m (`soc_margin_mwh` = 2 MWh, or the
+strategy's `plan_margin_mwh`). Under the three-convention envelope of the legacy objective
+η_c,max = 1, so Y_t is the binding SOC itself and (16) reads SOC_min + m ≤ Y_t ≤ SOC_max − m.
+The FAQ objective plans under EMA's square-root convention only (FAQ Q7, η_c = η_d = √0.85).
 
-The Y grid has a step of 0.5 MWh. Actions are exact Y steps whose MW land on the 0.1 MW bid
-resolution: charge in 2 MW steps, discharge in 1.7 MW steps. So the bid quantities reproduce
-the planned path exactly, and `plan_month` re-checks (14) under each convention separately.
+The Y grid has a step of 0.5 MWh and holds s_0. Actions are exact Y steps whose MW land on
+the 0.1 MW bid resolution: charge in 2 MW steps, discharge in 1.7 MW steps. So the bid
+quantities reproduce the planned path exactly, and `plan_month` re-checks (14) under each
+convention of the plan separately.
 
 ### Ramp limit
 
@@ -337,7 +358,7 @@ action.
 
 The month ends with SOC ≥ `terminal_soc_frac` × 100 MWh = 50 MWh under every convention:
 
-    Y_T ≥ y_term,   y_term = s_tgt if s_tgt ≤ s_0, else s_0 + (s_tgt − s_0) η_c,max / η_c,min   (20)
+    Y_T ≥ y_term,   y_term = s_0 + (s_tgt − s_0) / η_c,max if s_tgt ≤ s_0, else s_0 + (s_tgt − s_0) / η_c,min   (20)
 
 ### Dynamic programme
 
@@ -371,6 +392,62 @@ price above 400 S$/MWh. The replacement is the least-charging action that still 
 
 If no such action exists, the planned charge is kept and tagged `guard_blocked`. In August to
 October and in November the guard never fired.
+
+### FAQ objective (default, Eq. (31)–(35))
+
+EMA's engine schedules the reserves of a period only up to what the SOC at its start can
+deliver (FAQ Q8/Q9, rows (7f) and (24) of section 1), so the value of a period depends on
+the SOC, not only on the energy action. The objective `objective = "faq"` (the default;
+`"legacy"` is (13)) makes the stage value state-dependent. The start-of-period SOC of a grid
+state is the SOC under EMA's convention:
+
+    S_t(Y) = s_0 + η (Y − s_0),   η = √0.85                                               (31)
+
+*Forecast prices.* The forecast stack is cleared, as for (13), at the ladder levels x with
+our FAQ offer inside: x as an always-clearing energy band, Regulation min(P_max, P_max − x)
+and, while charging, a stacked reserve k (`faq_stack`, Contingency by default) of −x MW, all
+at the floor price (Q11/Q12). This gives the node-averaged prices Ē_t(x), R̄_t(x) and K̄_t(x),
+interpolated between levels:
+
+    our ladder offer at x:  energy x,  Regulation min(P_max, P_max − x),  k: max(−x, 0)        (32)
+
+*Reserve MW at a state.* For state Y and action x (d = max(x, 0), g = max(−x, 0)), the
+signed row (7f) and the strict upward cap (24), with the plan's margin m, leave the room A₁;
+the two-sided reading (27d) also holds Regulation to A₂:
+
+    A₁ = [ min( P_max − x,  (S − S_min − m) η / h − d ) ]⁺
+    A₂ = [ (S_max − m − S) / (η h) + d / η² − g ]⁺          (one-sided reading: A₂ = ∞)
+    alloc(A₂, o_R, o_K):  if R̄ ≥ K̄:  R = min(A₁, A₂, o_R, P_max),  K = min(A₁ − R, o_K, P_max)
+                          else:      K = min(A₁, o_K, P_max),      R = min(A₁ − K, A₂, o_R, P_max)   (33)
+
+The dearer product is served first, as the clearing LP does with two always-clearing offers.
+The offered MW (o_R, o_K) are (`faq_offer`) `one_sided`: alloc(∞, ∞, ∞), the most the
+one-sided rows schedule, so a one-sided engine never cuts them; `two_sided`: alloc(A₂, ∞, ∞),
+which no engine variant cuts; `union`: the one-sided R with the larger K of the two. Under
+reading j the engine then schedules (R_j, K_j) = alloc(A₂ⱼ, o_R, o_K), with A₂₁ = ∞ and
+A₂₂ = A₂.
+
+*Stage value.* With p = `p_reg_two_sided`, the probability of the two-sided reading,
+
+    F_t(Y, x) = h [ x Ē_t(x) + (1 − p)(R̄_t(x) R₁ + K̄_t(x) K₁) + p (R̄_t(x) R₂ + K̄_t(x) K₂) ] − hurdle   (34)
+
+With p = `"maxmin"` the offers are `two_sided`, both readings schedule the same MW, and (34)
+values them (R₁ = R₂, K₁ = K₂): the plan that maximises the revenue it is sure of under
+both readings, period by period.
+
+*Programme and bids.* The recursion (21) runs unchanged with F_t(Y, a) in place of F_t(a)
+(month-ahead and daily, with the ramp limit (17), the bans (18)–(19), the guard (23) and the
+terminal SOC (20) under the square-root convention):
+
+    V_t(Y, a′) = max_{a ∈ A_t, |x_a − x_a′| ≤ ρ}  F_t(Y, a) + V_{t+1}(Y + ΔY(a), a)           (35)
+
+The bid of period t is the energy x_t as one always-clearing band, Regulation ⌊o_R⌋ and the
+stacked reserve ⌊o_K⌋ (rounded toward zero to 0.1 MW) at the AS floor price, at the planned
+start state of t. Since o_R + o_K ≤ A₁ ≤ P_max − x, every bid satisfies (12f), and with
+`one_sided` offers d + o_R + o_K ≤ (S − S_min − m) η / h, so no one-sided engine variant
+(in the LP or after clearing, in any cut order) cuts the energy or the reserves; the SOC
+path is the planned one. Period 1 starts at 50 MWh, where A₁ ≤ 83.0 − 1.84 m MW; the
+programme charges early when the reserve value of a higher SOC exceeds the cost.
 
 ### Information timing
 

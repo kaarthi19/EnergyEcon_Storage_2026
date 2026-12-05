@@ -42,8 +42,11 @@ def test_generate_full_november(data_dir, data_work_dir, tmp_path):
     assert len(cc["surge"]["predicted_windows"]) >= 1
     p = pd.read_csv(plan)
     assert len(p) == 1440
-    for c in [c for c in p.columns if c.startswith("soc_c")]:
-        assert p[c].min() >= 5.0 and p[c].max() <= 95.0 and p[c].iloc[-1] >= 50.0 - 1e-6
+    # the plan keeps the limits under EMA's square-root convention (FAQ Q7)
+    assert p["soc_faq"].min() >= 5.0 and p["soc_faq"].max() <= 95.0 and p["soc_faq"].iloc[-1] >= 50.0 - 1e-6
+    # offers stay inside the strict one-sided SOC cap at every period start (FAQ Q8)
+    up = p["energy_mw"].clip(lower=0) + p["regulation_mw"] + p["stack_mw"]
+    assert (up <= (p["soc_faq_start"] - 5.0) * 0.5 ** -1 * 0.85 ** 0.5 + 1e-6).all()
     steps = np.abs(np.diff(np.concatenate([[0.0], p["energy_mw"].to_numpy()])))
     assert steps.max() <= Config().bess_ramp_mw + 1e-9  # RC383 ESS ramp constraints
     back = read_back(out)
@@ -57,6 +60,10 @@ def test_generate_full_november(data_dir, data_work_dir, tmp_path):
 
 
 def test_pseudo_november_october_beats_regulation(data_dir, data_work_dir):
+    """October planned as November and settled under EMA's FAQ engine (reference variant,
+    sqrt convention): no SOC cut, and well above Regulation only under the same engine."""
+    from bessbid.engine import faq_config
+
     ds = load_all(data_dir, data_work_dir)
     cfg = Config()
     info = InfoSet.from_dataset(ds, cfg)
@@ -65,10 +72,10 @@ def test_pseudo_november_october_beats_regulation(data_dir, data_work_dir):
     md = MarketData.from_dataset(ds, start=cfg.stack_fit_start)
     tb = to_table(bids)
     reg = to_table(RegulationOnlyStrategy().generate("2026-10", None, cfg))
+    fcfg = faq_config(cfg)
     for mode in ("maker", "taker"):
-        base = simulate(reg, "2026-10", md, mode=mode, cfg=cfg).summary["revenue"]
-        for conv in ("charge", "sqrt", "discharge"):
-            s = simulate(tb, "2026-10", md, mode=mode, convention=conv, cfg=cfg).summary
-            assert s["breach_periods"] == 0
-            assert s["revenue"] - base > 50_000
-    assert np.isclose(frame["soc_binding"].iloc[-1], 50.0) or frame["soc_binding"].iloc[-1] >= 50.0
+        base = simulate(reg, "2026-10", md, mode=mode, convention="sqrt", cfg=fcfg).summary["revenue"]
+        s = simulate(tb, "2026-10", md, mode=mode, convention="sqrt", cfg=fcfg).summary
+        assert s["breach_periods"] == 0 and s["cut_mw"] == 0
+        assert s["revenue"] - base > 200_000
+    assert frame["soc_faq"].iloc[-1] >= 50.0 - 1e-6

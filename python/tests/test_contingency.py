@@ -30,8 +30,9 @@ from bessbid.strategy_full import FullParams, baseline_regulation_mw, plan_month
 from bessbid.validate import errors, validate_table
 
 MONTH = "2026-08"
-CFG = Config()
-BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False)
+#: these options belong to the pre-FAQ (legacy) objective and the strict offered-MW rule
+CFG = Config(capacity_rule="strict")
+BASE = dict(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, objective="legacy")
 SCEN = Path(__file__).resolve().parents[1] / "config" / "scenarios"
 D = pd.Timestamp("2026-11-01").date()
 
@@ -40,14 +41,15 @@ D = pd.Timestamp("2026-11-01").date()
 
 
 def test_new_options_default_to_the_submitted_behaviour():
-    p = FullParams()
-    assert not uses_overlay(p)
+    p = FullParams(objective="legacy")
+    assert not uses_overlay(p) and not uses_overlay(FullParams())
     assert (p.pr_bands, p.reserve_fill, p.regulation_soc_rule) == ("none", "none", "none")
     assert baseline_regulation_mw(CFG, p) is None
-    assert CFG.capacity_rule == "strict"
+    assert Config().capacity_rule == "faq"
     for bad in (dict(pr_bands="always"), dict(pr_periods="nights"), dict(pr_sides="up"), dict(pr_mw=-1.0),
                 dict(reserve_fill="energy"), dict(regulation_soc_rule="maybe"), dict(regulation_sustain_h=0.0),
-                dict(regulation_soc_rule="planned", refine="lead2")):
+                dict(regulation_soc_rule="planned", refine="lead2"), dict(pr_bands="local"),
+                dict(reserve_fill="contingency"), dict(regulation_soc_rule="posthoc"), dict(refine="lead2")):
         with pytest.raises(ValueError):
             FullParams(**bad)
 
@@ -103,7 +105,7 @@ def test_regulation_cap():
                 d = -0.5 * out / ed if out > 0 else -0.5 * out * ec
                 assert 5.0 - 1e-6 <= soc + d <= 95.0 + 1e-6
     assert regulation_cap(50.0, 0.0, CFG, hours=0.25) == pytest.approx(100.0)  # capped by the rating
-    assert baseline_regulation_mw(CFG, FullParams(regulation_soc_rule="posthoc")) == pytest.approx(76.5)
+    assert baseline_regulation_mw(CFG, FullParams(objective="legacy", regulation_soc_rule="posthoc")) == pytest.approx(76.5)
 
 
 # ---- deviation tracker -------------------------------------------------------------------------
@@ -324,5 +326,5 @@ def test_scenario_configs_load_and_only_change_what_they_say():
     # the confirmed-convention files plan under that convention only
     for name, conv in (("s4_eff_discharge", (1.0, 0.85)), ("s4_eff_charge", (0.85, 1.0))):
         assert load_config(SCEN / f"{name}.toml").efficiency_conventions == (conv,)
-    assert load_config(SCEN / "s5_broad_predispatch.toml") == dataclasses.replace(Config(), strict_predispatch=False)
-    assert load_config(SCEN / "s6_no_ramp.toml") == dataclasses.replace(Config(), bess_ramp_mw=0.0)
+    assert load_config(SCEN / "s5_broad_predispatch.toml") == dataclasses.replace(CFG, strict_predispatch=False)
+    assert load_config(SCEN / "s6_no_ramp.toml") == dataclasses.replace(CFG, bess_ramp_mw=0.0)

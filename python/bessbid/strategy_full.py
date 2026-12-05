@@ -61,7 +61,10 @@ from .periods import month_slots, parse_month
 from .planner import (
     LEVELS,
     NEG,
+    FaqReserveModel,
+    StageValues,
     ValueModel,
+    ladder_prices,
     action_prices,
     dp_backward,
     dp_backward_ramp,
@@ -71,14 +74,42 @@ from .planner import (
     soften_end_values,
     terminal_values,
 )
-from .soc import (DeviationTracker, binding_soc, check_soc, net_stored, regulation_cap, soc_paths,
-                  y_terminal_min)
+from .soc import (DeviationTracker, binding_of_y, check_soc, faq_soc_of_y, net_stored, plan_coord,
+                  regulation_cap, soc_paths, y_terminal_min)
 
-__all__ = ["FullParams", "FullStrategy", "plan_month", "baseline_regulation_mw", "uses_overlay"]
+__all__ = ["FullParams", "FullStrategy", "plan_month", "plan_config", "baseline_regulation_mw", "uses_overlay"]
+
+
+#: stacked reserve product of the FAQ objective -> ValueModel / ladder key
+_STACK = {"contingency": "C", "primary": "P", "none": None}
 
 
 @dataclass(frozen=True)
 class FullParams:
+    # ---- objective (docs/formulation.md Eq. (31)-(35)) ----------------------------------------
+    #: 'faq': the stage values include the reserves EMA's FAQ engine schedules at each
+    #: start-of-period SOC (signed capacity row, strict upward SOC cap, optionally the
+    #: two-sided Regulation row), and the bids offer them; 'legacy': the pre-FAQ objective
+    #: (13) with Regulation 100 - |x| (reproduces the pre-FAQ workbook with
+    #: capacity_rule = 'strict')
+    objective: str = "faq"
+    #: weight of the two-sided Regulation reading (Eq. (27d)) in the expected stage value, in
+    #: [0, 1]; or 'maxmin': offer only what both readings schedule and value that
+    p_reg_two_sided: float | str = 0.25
+    #: reserve MW offered: 'one_sided' (the allocation feasible under the one-sided rows, never
+    #: cut there), 'two_sided' (feasible under both readings, never cut by any engine), 'union'
+    #: (one-sided Regulation and the larger stacked reserve of the two)
+    faq_offer: str = "one_sided"
+    #: reserve stacked on Regulation when the SOC cap leaves room (in practice while charging,
+    #: FAQ Q11): 'contingency', 'primary' or 'none'
+    faq_stack: str = "contingency"
+    #: efficiency conventions the plan keeps the SOC limits under: 'faq' (the square-root
+    #: split only, FAQ Q7), 'all' (every pair in cfg.efficiency_conventions) or 'auto' ('faq'
+    #: with objective 'faq', 'all' with 'legacy')
+    soc_conventions: str = "auto"
+    #: SOC margin of the plan (MWh), for the SOC limits and the reserve cap; None:
+    #: cfg.soc_margin_mwh
+    plan_margin_mwh: float | None = None
     #: largest charge MW (charging is banned inside events unless ``event_recharge`` allows it)
     charge_cap_mw: float = 50.0
     #: largest discharge MW outside event windows
@@ -178,6 +209,27 @@ class FullParams:
     regulation_sustain_h: float = 0.5
 
     def __post_init__(self) -> None:
+        if self.objective not in ("faq", "legacy"):
+            raise ValueError("objective must be 'faq' or 'legacy'")
+        if self.p_reg_two_sided != "maxmin":
+            try:
+                pv = float(self.p_reg_two_sided)
+            except (TypeError, ValueError):
+                raise ValueError("p_reg_two_sided must be a number in [0, 1] or 'maxmin'") from None
+            if not 0.0 <= pv <= 1.0:
+                raise ValueError("p_reg_two_sided must be in [0, 1] or 'maxmin'")
+        if self.faq_offer not in ("one_sided", "two_sided", "union"):
+            raise ValueError("faq_offer must be 'one_sided', 'two_sided' or 'union'")
+        if self.faq_stack not in _STACK:
+            raise ValueError("faq_stack must be 'contingency', 'primary' or 'none'")
+        if self.soc_conventions not in ("auto", "faq", "all"):
+            raise ValueError("soc_conventions must be 'auto', 'faq' or 'all'")
+        if self.plan_margin_mwh is not None and self.plan_margin_mwh < 0:
+            raise ValueError("plan_margin_mwh must be >= 0")
+        if self.objective == "faq" and (self.refine == "lead2" or self.pr_bands != "none"
+                                        or self.reserve_fill != "none" or self.regulation_soc_rule != "none"):
+            raise ValueError("objective='faq' does not support refine='lead2', pr_bands, reserve_fill or "
+                             "regulation_soc_rule (pre-FAQ options; use objective='legacy')")
         if self.refine not in ("none", "guard", "lead2"):
             raise ValueError("refine must be 'none', 'guard' or 'lead2'")
         if self.lead2_scope not in ("all", "events"):
@@ -296,7 +348,12 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
     n = len(Ts)
     cut = first - pd.Timedelta(days=p.plan_lead_days)
     cache = {} if cache is None else cache
-    ckey = (month, tuple(p.levels), p.use_nodes, p.plan_lead_days, p.plan_time)
+    faq = p.objective == "faq"
+    if faq and cfg.capacity_rule != "faq":
+        raise ValueError("objective='faq' offers reserves on top of charging (FAQ Q11) and needs "
+                         "capacity_rule='faq'")
+    stack = _STACK[p.faq_stack] if faq else None
+    ckey = (month, tuple(p.levels), p.use_nodes, p.plan_lead_days, p.plan_time, p.objective, stack)
     if cache.get("key") not in (None, ckey):
         cache.clear()
     cache["key"] = ckey
@@ -307,7 +364,10 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
         return cache[name]
 
     fc = forecaster or cached("fc", lambda: Forecaster(infoset, cfg, nd_history_cap=True).fit(cut))
-    vm = ValueModel(fc, cfg, levels=p.levels, reg_price=p.regulation_price)
+    vm = ValueModel(fc, cfg, levels=p.levels, reg_price=p.regulation_price,
+                    offer_mode="faq" if faq else "strict", stack=stack)
+    cfg_full = cfg
+    cfg = plan_config(cfg, p)  # the SOC conventions and margin of the plan
     grid = make_action_grid(cfg, max_charge_mw=p.charge_cap_mw,
                             max_discharge_mw=max(p.discharge_cap_mw, p.event_discharge_cap_mw),
                             y_step=p.y_step, charge_step_mw=p.charge_step_mw)
@@ -320,14 +380,20 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
     reg_planned = p.regulation_soc_rule == "planned"
     if reg_planned:
         # Regulation MW per (start state, action) under the sustainability rule (S7)
-        Qreg = _floor_mw(regulation_cap(grid.y[:, None], grid.mw[None, :], cfg, p.regulation_sustain_h), cfg)
+        Qreg = _floor_mw(regulation_cap(binding_of_y(grid.y, cfg)[:, None], grid.mw[None, :], cfg,
+                                        p.regulation_sustain_h), cfg)
 
     res_key = {"contingency": "C", "primary": "P"}.get(p.reserve_fill)
     res_planned = p.reserve_value and res_key is not None and cfg.capacity_rule == "physical"
     if res_planned:
         res_mw = np.clip(-grid.mw, 0, None)  # reserve MW freed on the discharge side by charging
 
+    rmodel = FaqReserveModel(grid, cfg, p=p.p_reg_two_sided, offer=p.faq_offer, stack=stack is not None) \
+        if faq else None
+
     def values(lad):
+        if faq:
+            return _faq_values(lad)
         if res_planned:
             extra = cfg.period_hours * lad[res_key][:, [x0]] * res_mw[None, :]
             return _values(lad) + (extra[:, None, :] if reg_planned else extra)
@@ -343,7 +409,19 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
                 - hurdle[:, None, :]
         return vm.values(lad, grid) - hurdle
 
+    def _faq_values(lad):
+        """Eq. (34): energy term (state-free) plus the expected reserve value at each state."""
+        if not p.price_impact:
+            lad = {k: np.repeat(lad[k][:, [x0]], len(vm.levels), axis=1) for k in ("E", "R", "P", "C")}
+        Ex = ladder_prices(lad["E"], vm.levels, grid.mw)
+        piR = ladder_prices(lad["R"], vm.levels, grid.mw)
+        piK = ladder_prices(lad[stack], vm.levels, grid.mw) if stack else np.zeros_like(piR)
+        base = cfg.period_hours * grid.mw[None, :] * Ex - hurdle
+        return StageValues(base, piR, piK, rmodel, cfg.period_hours)
+
     def minus(F, c):
+        if isinstance(F, StageValues):
+            return StageValues(F.base - c, F.piR, F.piK, F.model, F.h)
         return F - (c[:, None, :] if F.ndim == 3 else c)
 
     ev, surge = _event_masks(fc.calendar, Ts)
@@ -430,6 +508,8 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
     da_R = np.zeros(n)
     da_margin = np.zeros(n)
     planned = np.zeros(n)
+    s_start = np.zeros(n, dtype=int)  # state index at the start of each period
+    r_first = np.ones(n, bool)  # Regulation is the dearer reserve at the action (day-ahead prices)
     warnings_: list[str] = []
     cols = np.arange(grid.n_actions)
 
@@ -495,6 +575,9 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
                     else:
                         tg = "guard_blocked"
             acts[i] = a
+            s_start[i] = s
+            if faq:
+                r_first[i] = bool(F.piR[k, a] >= F.piK[k, a])
             s = s + int(grid.steps[a])
             a_prev = a
             Y[i] = grid.y[s]
@@ -519,7 +602,7 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
     steps_mw = np.abs(np.diff(np.concatenate([[0.0], grid.mw[acts]])))
     if use_ramp and steps_mw.max() > ramp + 1e-6:
         raise RuntimeError(f"planned energy schedule breaks the ramp limit {ramp} MW: {steps_mw.max():.1f}")
-    Yc = binding_soc(dis, chg, cfg)
+    Yc = plan_coord(dis, chg, cfg)
     if np.max(np.abs(Yc - Y)) > 1e-6:
         raise RuntimeError("planned Y path does not match the bid quantities")
 
@@ -531,30 +614,35 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
         warnings_.extend(f"calendar check: {m}" for m in cal_check["messages"])
 
     overlay = None
-    if uses_overlay(p):
+    faq_cols = None
+    if faq:
+        bids, faq_cols = _faq_bids(slots, mw, s_start, acts, r_first, ev, rmodel, cfg_full, p, tag)
+    elif uses_overlay(p):
         fcE = da_E if l2 is None else l2["E"].reindex(Ts).to_numpy(float)
-        bids, overlay = _overlay_bids(slots, mw, Y, ev, fcE, cfg, p, tag)
+        bids, overlay = _overlay_bids(slots, mw, binding_of_y(Y, cfg), ev, fcE, cfg, p, tag)
     else:
         bids = []
         for i, sl in enumerate(slots):
             x = float(mw[i])
             layer = "regulation" if x == 0 else ("event" if ev[i] else "energy")
-            bids.append(energy_fixed(sl.date, sl.period, x, cfg, regulation_mw="fill",  # Eq. (12)
-                                     tag=f"full:{layer}:{tag[i]}") if x != 0 else
-                        _reg_only(sl, cfg, p))
+            bids.append(energy_fixed(sl.date, sl.period, x, cfg_full, regulation_mw=cfg.power_mw - abs(x),
+                                     tag=f"full:{layer}:{tag[i]}") if x != 0 else  # Eq. (12)
+                        _reg_only(sl, cfg_full, p))
     frame = pd.DataFrame({"ts": Ts, "date": [s_.date for s_ in slots], "period": [s_.period for s_ in slots]})
     frame["energy_mw"] = mw
     frame["planned_mw"] = planned
     frame["regulation_mw"] = cfg.power_mw - np.abs(mw) if overlay is None else overlay.pop("regulation_mw")
-    if overlay is not None:
-        for k, v in overlay.items():
-            frame[k] = v
+    for extra in (overlay, faq_cols):
+        if extra is not None:
+            for k, v in extra.items():
+                frame[k] = v
     frame["source"] = tag
     frame["event"] = ev
     frame["surge"] = surge
     frame["event_recharge_ok"] = rech
-    frame["soc_binding"] = Y
-    for conv, path in soc_paths(dis, chg, cfg).items():
+    frame["soc_binding"] = binding_of_y(Y, cfg)
+    frame["soc_faq"] = faq_soc_of_y(Y, cfg)
+    for conv, path in soc_paths(dis, chg, cfg_full).items():
         frame[f"soc_c{conv[0]:.4f}_d{conv[1]:.4f}"] = path
     frame["fc_day_ahead_E"] = da_E
     frame["fc_day_ahead_R"] = da_R
@@ -579,6 +667,14 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
         "event_charge_mwh": float(chg[ev].sum() * cfg.period_hours),
         "guard_blocked_periods": int((tag == "guard_blocked").sum()),
         "ramp_mw": float(ramp) if use_ramp else None,
+        **({"faq": {"p_reg_two_sided": p.p_reg_two_sided, "offer": p.faq_offer, "stack": p.faq_stack,
+                    "soc_margin_mwh": cfg.soc_margin_mwh,
+                    "conventions": [list(c) for c in cfg.efficiency_conventions],
+                    "soc_start_min": float(faq_cols["soc_faq_start"].min()),
+                    "soc_start_mean": float(faq_cols["soc_faq_start"].mean()),
+                    "regulation_mwh": float(faq_cols["regulation_mw"].sum() * cfg.period_hours),
+                    "stack_mwh": float(faq_cols["stack_mw"].sum() * cfg.period_hours)}}
+           if faq else {}),
         "max_ramp_mw": float(steps_mw.max()),
         "warnings": warnings_,
         "calendar_check": cal_check,
@@ -597,6 +693,52 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
             "regulation_mwh": float(frame["regulation_mw"].sum() * cfg.period_hours),
         }
     return bids, frame, info
+
+
+def plan_config(cfg: Config, p: FullParams) -> Config:
+    """The Config the plan keeps its SOC limits under: the square-root convention only (FAQ
+    Q7) when ``p.soc_conventions`` is 'faq' (or 'auto' with the FAQ objective), and the
+    plan's SOC margin."""
+    conv = p.soc_conventions if p.soc_conventions != "auto" else ("faq" if p.objective == "faq" else "all")
+    out = cfg
+    if conv == "faq":
+        e = float(np.sqrt(cfg.round_trip_eff))
+        out = out.replace(efficiency_conventions=((e, e),))
+    if p.plan_margin_mwh is not None:
+        out = out.replace(soc_margin_mwh=float(p.plan_margin_mwh))
+    return out
+
+
+def _faq_bids(slots, mw: np.ndarray, s_start: np.ndarray, acts: np.ndarray, r_first: np.ndarray, ev: np.ndarray,
+              model: FaqReserveModel, cfg: Config, p: FullParams, tag) -> tuple[list[PeriodBid], dict]:
+    """Bids of the FAQ objective: the planned always-clearing energy ``mw``, Regulation and
+    the stacked reserve as offered by ``model`` at each period's start state and action
+    (Eq. (33)), at the AS floor price; MW rounded toward zero, so every offer stays inside the
+    rows it was sized for. Also the per-period columns of the plan frame: the offers, the
+    start-of-period SOC (sqrt convention) and the MW each reading is expected to schedule."""
+    n = len(slots)
+    reg_price = cfg.as_floor_price if p.regulation_price is None else p.regulation_price
+    key = {"contingency": "contingency", "primary": "primary"}.get(p.faq_stack)
+    cols = {k: np.zeros(n) for k in ("regulation_mw", "stack_mw", "soc_faq_start", "exp_R_one_sided",
+                                     "exp_K_one_sided", "exp_R_two_sided", "exp_K_two_sided")}
+    bids = []
+    for i, sl in enumerate(slots):
+        x = float(mw[i])
+        t = model.lookup(int(s_start[i]), int(acts[i]), bool(r_first[i]))
+        reg = round_mw(t["oR"], cfg.mw_resolution)
+        stk = round_mw(t["oK"], cfg.mw_resolution) if key else 0.0
+        energy = [(cfg.discharge_floor_price, x)] if x > 0 else [(cfg.charge_cap_price, x)] if x < 0 else []
+        kw = {key: [(cfg.as_floor_price, stk)]} if (key and stk > 0) else {}
+        layer = "regulation" if x == 0 else ("event" if ev[i] else "energy")
+        bids.append(make_period_bid(sl.date, sl.period, cfg, energy=energy,  # Eq. (12f)
+                                    regulation=[(reg_price, reg)] if reg > 0 else (),
+                                    tag=f"full:{layer}:{tag[i]}", **kw))
+        cols["regulation_mw"][i], cols["stack_mw"][i] = reg, stk
+        cols["soc_faq_start"][i] = model.soc[int(s_start[i])]
+        cols["exp_R_one_sided"][i], cols["exp_K_one_sided"][i] = t["R1"], t["K1"]
+        cols["exp_R_two_sided"][i], cols["exp_K_two_sided"][i] = t["R2"], t["K2"]
+    cols["r_first"] = np.asarray(r_first, bool)
+    return bids, cols
 
 
 def uses_overlay(p: FullParams) -> bool:

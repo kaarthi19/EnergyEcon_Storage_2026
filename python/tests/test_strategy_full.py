@@ -1,4 +1,4 @@
-"""The full strategy on the synthetic market: completeness, capacity and SOC rules under
+"""The full strategy (legacy, pre-FAQ objective) on the synthetic market: completeness, capacity and SOC rules under
 every efficiency convention, event bans, determinism, and the per-period information cut
 (bids of periods up to T must not change when data that is not yet legal at T's gate
 changes)."""
@@ -23,8 +23,8 @@ from bessbid.strategy import check_complete, get_strategy
 from bessbid.strategy_full import FullParams, FullStrategy, plan_month
 
 MONTH = "2026-08"
-CFG = Config()
-PARAMS = FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False)
+CFG = Config(capacity_rule="strict")  # the pre-FAQ objective and offered-MW rule
+PARAMS = FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, objective="legacy")
 
 
 @pytest.fixture(scope="module")
@@ -112,8 +112,8 @@ def test_bids_up_to_T_ignore_data_not_legal_at_T(world, planned, target):
 
 
 @pytest.mark.parametrize("params", [
-    FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, plan_time="gate"),
-    FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, refine="lead2", lead2_scope="events"),
+    FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, objective="legacy", plan_time="gate"),
+    FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, objective="legacy", refine="lead2", lead2_scope="events"),
 ], ids=["gate", "lead2-events"])
 def test_variants_respect_the_cut(world, params):
     """The later daily decision time and the lead-2 h refinement are legal too."""
@@ -156,7 +156,7 @@ def test_plan_respects_the_bess_ramp_limit(planned):
 
 def test_ramp_can_be_switched_off(world):
     info = sm.info_from(world)
-    p = FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, ramp_mw=0.0)
+    p = FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, objective="legacy", ramp_mw=0.0)
     _, frame, inf = plan_month(MONTH, info, CFG, p)
     assert inf["ramp_mw"] is None
     mw = frame["energy_mw"].to_numpy()
@@ -170,7 +170,7 @@ def test_guard_firing_everywhere_keeps_the_month_end_target(world, ramp):
     """A guard that wants to cancel every charge must not make the month-end SOC target
     unreachable (it used to abort with 'planned SOC breaks a limit')."""
     info = sm.info_from(world)
-    p = FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, guard_price=-1e9, ramp_mw=ramp)
+    p = FullParams(levels=(-50.0, 0.0, 50.0, 100.0), use_nodes=False, objective="legacy", guard_price=-1e9, ramp_mw=ramp)
     bids, frame, inf = plan_month(MONTH, info, CFG, p)
     check_complete(bids, MONTH)
     mw = frame["energy_mw"].to_numpy()

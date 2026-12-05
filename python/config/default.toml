@@ -29,15 +29,18 @@ terminal_soc_frac = 0.5          # minimum SOC at the end of the month, under ev
 discharge_floor_price = 0.01     # price of an always-clearing discharge band (S$/MWh)
 charge_cap_price = 3000.0        # price of an always-clearing charge band (S$/MWh)
 as_floor_price = 0.01            # price of an always-clearing reserve/regulation band (S$/MWh)
-offer_price_min = -4500.0        # lowest offer price the validator accepts (S$/MWh)
-offer_price_max = 4500.0         # highest offer price the validator accepts (S$/MWh)
+offer_price_min = 0.0            # lowest offer price the builders and validator accept (S$/MWh; FAQ Q14)
+offer_price_max = 4500.0         # highest offer price the builders and validator accept (S$/MWh; FAQ Q14)
 
 [rules]
+# "faq": EMA's FAQ Q11/Q12 (Eq. (12f)): in each energy direction offered, the signed energy MW of
+#        that direction + all AS MW <= power_mw (a charge offsets upward reserves: -100 MW of
+#        Energy with 200 MW of reserves is allowed), and at most power_mw of Energy each way.
 # "strict": sum |energy band MW| + sum of all AS band MW <= power_mw in every period.
 # "max_side": max(total charge MW, total discharge MW) + sum AS MW <= power_mw.
 # "physical": the clearing engine's BESS rows, discharge + all AS <= power_mw and
 #             charge + Regulation <= power_mw (config/scenarios/README.md, S3).
-capacity_rule = "strict"
+capacity_rule = "faq"
 mw_resolution = 0.1              # MW are rounded toward zero to this step
 max_energy_bands = 10            # template limit for Energy
 max_as_bands = 5                 # template limit per AS product
@@ -90,6 +93,17 @@ fixed_timestamp = "2026-11-01T00:00:00"   # workbook created/modified time (keep
 
 [strategy.full]
 # Parameters of the main strategy (bessbid.strategy_full.FullParams).
+# Objective (docs/formulation.md Eq. (31)-(35)): "faq" values, at each start-of-period SOC, the
+# reserves EMA's FAQ engine schedules (signed capacity row, strict upward SOC cap and, with
+# weight p_reg_two_sided, the two-sided Regulation row) and offers them; "legacy" is the
+# pre-FAQ objective (13) with Regulation 100 - |x| (with capacity_rule = "strict" it
+# reproduces the pre-FAQ workbook).
+objective = "faq"
+p_reg_two_sided = 0.25           # weight of the two-sided Regulation reading, in [0, 1], or "maxmin"
+faq_offer = "one_sided"          # reserve MW offered: "one_sided", "two_sided" or "union"
+faq_stack = "contingency"        # reserve stacked on Regulation where the SOC cap leaves room: "contingency", "primary", "none"
+soc_conventions = "auto"         # SOC limits of the plan: "faq" (sqrt split, FAQ Q7), "all", "auto" (faq/legacy)
+# plan_margin_mwh = 2.0          # SOC margin of the plan (MWh); default: soc_margin_mwh
 charge_cap_mw = 50.0             # largest charge (MW); charging is banned inside event windows
 discharge_cap_mw = 50.0          # largest discharge outside event windows (MW)
 event_discharge_cap_mw = 100.0   # largest discharge inside event windows (MW)

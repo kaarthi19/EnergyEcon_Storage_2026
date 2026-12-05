@@ -20,6 +20,7 @@ from bessbid.config import Config
 from bessbid.infoset import InfoSet
 from bessbid.planner import make_action_grid
 from bessbid.soc import check_soc
+from bessbid.strategy_full import plan_config  # the SOC conventions of the plan (sqrt under the FAQ objective)
 from bessbid.strategy_full import FullParams, _allowed, _recharge_mask, plan_month
 
 MONTH = "2026-08"
@@ -152,10 +153,10 @@ def test_recharge_plan_charges_only_where_eligible_and_keeps_every_rule(recharge
     assert inf["event_charge_periods"] == int(((mw < 0) & ev).sum()) > 0  # the exception is used
     assert mw.min() >= -p.charge_cap_mw
     for pb in bids:
-        assert offered_capacity(pb, "strict") <= CFG.power_mw + 1e-9
+        assert offered_capacity(pb) <= CFG.power_mw + 1e-9
     steps = np.abs(np.diff(np.concatenate([[0.0], mw])))
     assert steps.max() <= CFG.bess_ramp_mw + 1e-9
-    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), CFG, margin=CFG.soc_margin_mwh,
+    c = check_soc(np.clip(mw, 0, None), np.clip(-mw, 0, None), plan_config(CFG, FullParams()), margin=CFG.soc_margin_mwh,
                   terminal_mwh=CFG.terminal_soc_frac * CFG.energy_mwh)
     assert c.ok, c.to_dict()
 

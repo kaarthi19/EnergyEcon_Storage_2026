@@ -11,7 +11,11 @@ code and checks every template rule:
   prices in whole cents and within bounds, strictly ascending prices;
 * AS rows: bands 6-10 blank, positive quantities; Energy: charge (negative MW) prices below
   discharge (positive MW) prices;
-* the capacity rule per period (strict: sum |energy MW| + sum AS MW <= 100).
+* the capacity rule per period (``cfg.capacity_rule``; default ``faq``, EMA's FAQ Q11/Q12: in
+  each offered energy direction, signed energy MW + sum AS MW <= 100, and at most 100 MW of
+  Energy in each direction; ``strict``: sum |energy MW| + sum AS MW <= 100);
+* offer prices within [``cfg.offer_price_min``, ``cfg.offer_price_max``] (default [0, 4500],
+  FAQ Q14).
 
 With ``faq=True`` it also applies EMA's FAQ of 4 Dec 2026: every offer price within
 [``FAQ_PRICE_MIN``, ``FAQ_PRICE_MAX``] = [0, 4500] S$/MWh inclusive, no negative prices (Q14),
@@ -228,8 +232,11 @@ def validate_table(df: pd.DataFrame, cfg: Config | None = None, month: str | Non
             if ch and ds and max(ch) >= min(ds):
                 vs.append(Violation("charge_below_discharge", f"charge prices {ch} not all below discharge prices {ds}", rn))
         tot_row = sum(abs(q) for _, _, q in filled)
-        if tot_row > cfg.power_mw + 1e-6:
-            vs.append(Violation("product_capacity", f"{prod} offers {tot_row:.3f} MW > {cfg.power_mw}", rn))
+        row_cap = tot_row
+        if is_energy and cfg.capacity_rule == "faq":  # FAQ Q12: 100 MW in each direction
+            row_cap = max(sum(-q for _, _, q in filled if q < 0), sum(q for _, _, q in filled if q > 0))
+        if row_cap > cfg.power_mw + 1e-6:
+            vs.append(Violation("product_capacity", f"{prod} offers {row_cap:.3f} MW > {cfg.power_mw}", rn))
         if dd is not None and kk is not None:
             pk = (dd, kk)
             period_cap[pk] += tot_row
@@ -266,7 +273,10 @@ def validate_table(df: pd.DataFrame, cfg: Config | None = None, month: str | Non
     # capacity rule
     for pk, tot in period_cap.items():
         ch, ds, asm, reg = period_side[pk]
-        if cfg.capacity_rule == "strict":
+        if cfg.capacity_rule == "faq":  # Eq. (12f): each offered direction, signed
+            sides = ([ds + asm] if ds > 0 else []) + ([asm - ch] if ch > 0 else [])
+            used = max(sides) if sides else asm
+        elif cfg.capacity_rule == "strict":
             used = tot
         elif cfg.capacity_rule == "physical":
             used = max(ds + asm, ch + reg)

@@ -1,4 +1,12 @@
+# Pre-FAQ scenario (EMA's FAQ of 4 Dec 2026 supersedes it): the legacy objective and the strict
+# offered-MW rule, so the workbook reproduces the fingerprint in README.md.
 # S5: EMA allows the broad pre-dispatch reading: any pre-dispatch row issued by T - 65 min,
 # including rows for other periods, may be used for period T. See README.md.
 [information]
 strict_predispatch = false
+
+[rules]
+capacity_rule = "strict"
+
+[strategy.full]
+objective = "legacy"
