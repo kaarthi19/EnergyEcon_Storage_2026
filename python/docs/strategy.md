@@ -114,6 +114,15 @@ confirms the two-sided reading, keep `maxmin`** (p = 1 with one-sided offers ear
   but it would then pay up to 4500 per MWh, which costs more than the SOC shortfall of a
   charge that does not clear in such a rare period, so 3000 is kept.
 
+**November.** Cleared against November's lead-2 h forecast market
+(`scripts/faq_engine_matrix.py november`: the stack and net-demand forecasts fitted at the
+Oct 31 cut), the default workbook (`maxmin`, `1f4e24d5...`) earns 1,137.6k for the 30 days
+under each of the fifteen FAQ engine variants (1,133.0k under the pre-FAQ engine), against 1,000.2k for Regulation only (+137.4k)
+and 770.2k for the pre-FAQ workbook. The p = 0 workbook earns 1,281.3k under the one-sided
+reference engine and 607.7k under the two-sided one (589.7k at worst); p = 0.25: 1,239.5k /
+885.1k; p = 0.5: 1,142.6k / 1,030.7k; p = 1: 1,081.7k / 1,073.8k. The forecast market has no
+forecast error, so these numbers are optimistic in level but comparable across policies.
+
 **Offered-MW rule.** The builders and the validator now use the FAQ rule (`capacity_rule =
 "faq"`, Eq. (12f)): in each offered energy direction, the signed energy MW plus all reserves
 ≤ 100 MW, and at most 100 MW of energy each way. A charging period offers Regulation up to
