@@ -215,6 +215,35 @@ rule).
 - *Taker and maker agree*. Strict ties and the one-direction re-clear never fired in any
   run (no BESS band was marginal, and no bid offers both directions).
 
+### The FAQ-aware plans under every variant (7 Dec 2026)
+
+The strategies above were planned for the pre-FAQ engine. The FAQ-aware plans
+([`strategy.md`](strategy.md), "FAQ-aware strategy") were settled under the same variants
+plus the two-sided Regulation row (`_2s`, Eq. (27d)); `scripts/faq_engine_matrix.py
+matrix` reproduces the table (Aug-Oct, maker, per 30 days, thousand S$; m = SOC margin of
+the plan; p = weight of the two-sided reading):
+
+| Strategy | old | strict, in_lp | no_eta | net | post pro rata | post energy first | post AS first | strict, in_lp, 2s | post pro rata, 2s | post energy first, 2s | post AS first, 2s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **max-min, m = 0 (default)** | 1,415.4 | **1,423.1** | 1,423.1 | 1,423.1 | 1,423.1 | 1,423.1 | 1,423.1 | **1,423.1** | 1,423.1 | 1,423.1 | 1,423.1 |
+| p = 0, m = 0 (`faq_one_sided.toml`) | 1,547.0 | 1,562.5 | 1,562.5 | 1,562.5 | 1,562.5 | 1,562.5 | 1,562.5 | 796.0 | 980.1 | 1,083.4 | 794.0 |
+| p = 0.25, m = 0.5 | 1,512.7 | 1,526.3 | 1,526.3 | 1,526.3 | 1,526.3 | 1,526.3 | 1,526.3 | 1,042.9 | 999.2 | 1,044.0 | 1,041.2 |
+| p = 0.5, m = 0.5 | 1,390.2 | 1,395.6 | 1,395.6 | 1,395.6 | 1,395.6 | 1,395.6 | 1,395.6 | 1,256.7 | 1,083.0 | 1,158.5 | 1,256.0 |
+| p = 1, m = 0.5 | 1,323.8 | 1,325.0 | 1,325.0 | 1,325.0 | 1,325.0 | 1,325.0 | 1,325.0 | 1,308.1 | 1,206.3 | 1,249.8 | 1,306.7 |
+| Regulation 100 MW | 1,480.8 | 1,230.1 | 1,333.8 | 1,230.1 | 1,228.7 | 1,228.7 | 1,228.7 | 1,230.1 | 1,228.7 | 1,228.7 | 1,228.7 |
+| *probe* hold 60 MWh | 1,478.2 | 1,478.3 | 1,478.3 | 1,478.4 | 1,478.3 | 1,478.3 | 1,478.3 | 1,125.0 | 1,144.7 | 1,227.1 | 1,123.3 |
+| *probe* hold 53.65 MWh | 1,479.9 | 1,328.3 | 1,440.0 | 1,328.4 | 1,327.2 | 1,327.2 | 1,327.2 | 1,328.3 | 1,327.2 | 1,327.2 | 1,327.2 |
+| *probe* band [60, 93] | 1,527.5 | 1,527.6 | 1,527.6 | 1,527.7 | 1,527.6 | 1,527.6 | 1,527.6 | 793.5 | 1,004.5 | 1,075.8 | 790.3 |
+
+`no_eta` and `net` with the two-sided row give the same as `strict, in_lp, 2s` for every
+FAQ plan. The max-min plan is cut in no period under any of the twelve FAQ variants, and
+also when the engine's efficiency is 0.922 exactly (Q7: "approximately 92.20 %"; 1,423.1k /
+1,422.0k one- / two-sided) or 0.9215 (1,416.2k). Under the two-sided reading a high SOC
+costs Regulation (hold 60 MWh loses 353k against the one-sided reading); the max-min plan
+keeps the SOC near 64 MWh on average but offers Contingency instead of Regulation where
+the down row binds. The decision table, perfect-foresight bounds and sensitivities are in
+[`strategy.md`](strategy.md), "Decision evaluation".
+
 ### November on its lead-2 h forecast market
 
 `scripts/faq_engine_matrix.py november` builds November's market from what the
@@ -230,6 +259,10 @@ of November, thousand S$:
 | hold 60 MWh | 1,200.9 | 1,200.9 | 1,200.9 | 1,200.9 | 1,289.7 | 1,289.7 |
 | band [60, 93], planned for November | 1,243.8 | 1,243.8 | 1,243.8 | 1,243.8 | 1,333.4 | 1,333.4 |
 | band [60, 93] + Contingency on charge | 1,252.2 | 1,259.7 | 1,263.4 | 1,258.7 | 1,341.9 | 1,349.5 |
+
+The FAQ-aware default workbook (max-min, m = 0, `66a433c3...`) earns 1,146.3k under every
+one- and two-sided FAQ variant (1,141.6k under the old engine; taker 1,229.4k), the
+one-sided scenario workbook (`72fabb62...`) 1,285.6k one-sided and 622.5k two-sided.
 
 Under the old engine the workbook's uplift on this market is +96.6k (maker), as measured
 before the notice (+96.7k). Under the reference FAQ engine the workbook makes 770.2k:

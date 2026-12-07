@@ -12,7 +12,7 @@ Dear EMA BESS Hackathon team,
 
 Please find attached our team's Phase 1 submission for the BESS Bidding Algorithm Hackathon:
 
-1. `[Team]_BESS_Nov2026_bids.xlsx`: the November 2026 bid schedule in EMA's template. It has 5,760 rows covering Energy, Primary Reserve, Contingency Reserve and Regulation. SHA-256: `c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5`.
+1. `[Team]_BESS_Nov2026_bids.xlsx`: the November 2026 bid schedule in EMA's template. It has 5,760 rows covering Energy, Primary Reserve, Contingency Reserve and Regulation. SHA-256: `66a433c352c4e1a2a3bce82d9813248450e63094fb369ca532aa57b694866803`.
 2. `[Team]_BESS_strategy.pdf`: the strategy description. It covers the methodology, the key assumptions, how the battery's operating constraints are handled, and which steps are automated and which need a person.
 3. `[Team]_BESS_code_v1.0-submission.zip`: the complete source code (Python, MIT licence), release `v1.0-submission`. It uses open-source packages only, and the solver is HiGHS. The zip contains none of EMA's data.
 

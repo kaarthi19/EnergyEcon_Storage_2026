@@ -10,12 +10,24 @@ This runbook covers everything from freezing the code to making the repository p
 | **Internal target** | Email sent by **Thu 10 Dec, 18:00 SGT** (10 Dec, 02:00 PST). This leaves a full day for a resend. |
 | **Submission repository** | `kaarthi19/bess-bidding-algorithm` (GitHub, private). Local clone: `/home/user/bess-bidding-algorithm`, branch `main`. |
 | **Release tag** | `v1.0-submission`. This name is already in `.zenodo.json` and both `CITATION.cff` files. |
-| **Workbook SHA-256** | `c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5` |
-| **Plan CSV SHA-256** | `164bbefd51859fe1c9d7512f5c481ecc174318850ab16397d5d558511f3cb3a5` |
-| **Bid table SHA-256** | `2240964c8146686f238c01d686b897774955ed4aaaafd73229675c8c25c2ce30` (the manifest's `table_sha256`) |
+| **Workbook SHA-256** | `66a433c352c4e1a2a3bce82d9813248450e63094fb369ca532aa57b694866803` |
+| **Plan CSV SHA-256** | `7daa3fcce58736b636081bf777e53d181763574cd18edde3b9b8c69943f037cd` |
+| **Bid table SHA-256** | `54779305e5c07ba334ffc93f6e2d1faf40bbbc1df0c6cefe4d8ce71dfd3bd69f` (the manifest's `table_sha256`) |
 | **Fallback workbook SHA-256** | `bd47ec3bf7871bdac60c5bc2a71c6c53119efeaa12f0f5205273528f464af488` (Regulation-only; `table_sha256` `d65a08e09e7b9642404c8337e7cd9250a69b2417740b2b8405ecae6c5ed08d21`) |
 | **Email** | `EMA_Energy_Storage@ema.gov.sg`, with three attachments: the zip, the workbook and the PDF. The draft is in `email_draft.md`. |
 | **Confidentiality** | Hackathon clause 21. EMA's data, and every file derived from it (workbook, plan CSV, manifest, figures, caches), stays out of git and off every public service. It goes only to EMA. Never run anything inside the data folder. |
+
+**State on 7 Dec 2026.** The default strategy changed after EMA's FAQ of 4 Dec: it is now
+the FAQ-aware max-min plan with no SOC margin (`python/docs/strategy.md`, "Decision
+evaluation"). The three hashes above are those of that default, generated on the
+development branch `claude/epic-babbage-uygtar`; the submission repository must be updated
+from that branch before the freeze, and the 27 Nov notes below describe its older state.
+If EMA confirms before the freeze that Regulation is limited on the upward side only, use
+`config/scenarios/faq_one_sided.toml` instead (workbook
+`72fabb62d299a2317043944e8569a9093547e4a9b7265c511af21751aa9575c6`, plan CSV
+`dd45e169c4059dcb5f7072a8d6f17c86e978e2f1515c50c29aeabe74274ff019`, `table_sha256`
+`7544bee6115526e529c49037d07ededcf4c39d2d5ca6dcc94d5321b08542339d`). The Regulation-only
+fallback hash is unchanged (regenerated on 7 Dec).
 
 **State on 27 Nov 2026.**
 
@@ -24,8 +36,8 @@ This runbook covers everything from freezing the code to making the repository p
 - The local clone has no remote-tracking refs, so it is unclear what GitHub holds. Step 1 settles that.
 - The history (3 commits) contains no csv, xlsx, parquet, zip, pickle or image files.
 - `git archive` of HEAD gives a zip of about 222 kB with 72 files.
-- `python/README.md` already lists the three hashes above.
-- A re-run of `run_all.sh --skip-tests --skip-figures` from `3fb95a2` reproduced all three hashes, using Python 3.13.18 with the pinned set. The manifest showed `strategy: full`, `fallback: null`, 0 validation errors, 0 leaks, `fit_cut` 2026-10-31 00:00, a passing calendar check, and git `3fb95a2` not dirty. Generate took 211.6 s and peak memory was 1,981 MB. The outputs were deleted afterwards.
+- `python/README.md` listed the hashes of that date (workbook `c6260df2…d1a5`).
+- A re-run of `run_all.sh --skip-tests --skip-figures` from `3fb95a2` reproduced the three hashes of that date, using Python 3.13.18 with the pinned set. The manifest showed `strategy: full`, `fallback: null`, 0 validation errors, 0 leaks, `fit_cut` 2026-10-31 00:00, a passing calendar check, and git `3fb95a2` not dirty. Generate took 211.6 s and peak memory was 1,981 MB. The outputs were deleted afterwards.
 - The Regulation-only fallback was generated from `3fb95a2` with the Python 3.13 pinned set. It took 3.3 s, the validator reported no violations, and its hash is the one above.
 
 ## Timeline
@@ -55,9 +67,9 @@ Tick every item before the email goes out.
 
 **Workbook regenerated from the tag (step 2)**
 
-- [ ] `sha256sum submission.xlsx` gives `c6260df2…d1a5`.
-- [ ] `sha256sum submission.plan.csv` gives `164bbefd…b3a5`.
-- [ ] The manifest `table_sha256` is `2240964c…ce30`.
+- [ ] `sha256sum submission.xlsx` gives `66a433c3…6803`.
+- [ ] `sha256sum submission.plan.csv` gives `7daa3fcc…37cd`.
+- [ ] The manifest `table_sha256` is `54779305…d69f`.
 - [ ] The manifest shows `"strategy": "full"` and `"fallback": null`. If the full strategy throws an error, `generate` silently switches to the Regulation-only workbook and records the reason in `fallback`, so a non-null value means the file is **not** the full strategy.
 - [ ] The manifest shows `rows` = 5760, `roundtrip_ok` = true, and `validation.errors` = 0 with `validation.warnings` = 0.
 - [ ] The manifest's `information_audit.leaks` is 0. The run completes `assert_no_leak()` without error.
@@ -67,7 +79,7 @@ Tick every item before the email goes out.
 
 **Timing (information) rules.** The code enforces these and the manifest audits them. Confirm that nothing overrode them:
 
-- [ ] The run used `config/default.toml` unchanged, or the scenario file the team agreed on. The manifest `config` shows `gate_closure_min` = 65, `strict_predispatch` = true and `stack_pub_rule` = "column".
+- [ ] The run used `config/default.toml` unchanged, or the scenario file the team agreed on. The manifest `config` shows `gate_closure_min` = 65, `strict_predispatch` = true and `stack_pub_rule` = "ts_plus_28d" (EMA's timestamp notice of 4 Dec 2026).
 - [ ] The fit cut is 00:00 on 31 Oct (`plan.info.fit_cut`). Day D's plan is made at 00:00 on D−1. The guard for period T uses only T's own lead-2 h vintage, issued by T − 65 min. Stacks are used from their `assumed_publication_time_sgt`. Training clearing data is used only for periods that ended before the decision time.
 - [ ] `--allow-incomplete-inputs` was **not** used. Without it, the run stops if the November pre-dispatch file is missing or incomplete.
 
@@ -142,7 +154,7 @@ EOF
 **Expected output.**
 
 - The log shows `calendar check: ... outage events agree in all 1440 periods; 2 predicted surge window(s) confirmed 2026-11-01 00:00 (+639 MW), 2026-11-19 00:00 (+747 MW)`.
-- It also shows `OK: no violations` and `read-back identical: True; sha256 c6260df22a9262ad...`, and the run ends with `Done.`
+- It also shows `OK: no violations` and `read-back identical: True; sha256 66a433c352c4e1a2...`, and the run ends with `Done.`
 - The two hashes match the "Key facts" table, and every item in the checklist passes.
 
 **If a hash differs:**
@@ -275,7 +287,7 @@ Remember that the full history becomes public, not just the latest commit. If re
 
 Use this if something fails late. Work down the list and stop at the first option that works.
 
-**F1. Last verified workbook.** Suppose regeneration from the tag fails on submission day, for example because pip cannot install a package or the machine is down. If a workbook already exists from an earlier verified run, with hash `c6260df2…d1a5` and a manifest showing `strategy: full`, `fallback: null` and zero validation errors, submit that workbook.
+**F1. Last verified workbook.** Suppose regeneration from the tag fails on submission day, for example because pip cannot install a package or the machine is down. If a workbook already exists from an earlier verified run, with hash `66a433c3…6803` and a manifest showing `strategy: full`, `fallback: null` and zero validation errors, submit that workbook.
 
 The code is unchanged, so it is the same submission. Say in the email that it was produced by `v1.0-submission`. Only the hash matters.
 
@@ -291,7 +303,7 @@ sha256sum "$SUB/work-fallback/submission_regulation.xlsx"   # expect bd47ec3bf78
 
 - **What it bids.** 100 MW of Regulation at S$0.01/MWh in every period, and nothing else. Energy, Primary and Contingency rows are left blank, as in the template's own example. It takes about 3 seconds and reads only the template, not the market data.
 - **Why it is safe.** Activation is 0 MWh, so the state of charge stays at 50% and cannot breach any limit under any efficiency convention. Because it uses no market data, it cannot break an information rule. It clears whether or not EMA re-clears the market with our offers.
-- **What it costs.** About S$1.48M per 30 days in the Aug–Oct backtest as a price maker, against S$1.60M for the full strategy. That is about S$115k per 30 days less, or about S$100k less in the November expectation.
+- **What it costs.** Under EMA's FAQ engine the SOC of 50 MWh caps it at 83 MW, so it earns about S$1.23M per 30 days in the Aug–Oct backtest as a price maker, against S$1.42M for the full strategy: about S$193k per 30 days less, or about S$146k less on the November forecast market.
 - **What else changes.** Add a short note to the PDF and the email saying that the submitted workbook is the Regulation-only fallback that the strategy document describes. Prepare this paragraph in advance. The code zip and the tag stay the same, because the fallback is a mode of the same code.
 - **Generate it early.** Produce the fallback during step 2 and keep it next to the main workbook. Then F2 costs nothing on the day.
 
