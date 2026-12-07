@@ -34,7 +34,9 @@ rules also limit Regulation by the headroom below 95 % (RC390 D.19A.4). Under th
 reading, η (g + R) − d / η ≤ (95 − S) / 0.5 (Eq. (27d)), a high SOC cuts Regulation: holding
 60 MWh loses 24 MW per period, holding 95 MWh all of it. `p_reg_two_sided` = p weights the two
 readings in the stage value ((1 − p) × one-sided MW + p × two-sided MW); `"maxmin"` offers
-and values only the reserves that both readings schedule, so no reading cuts anything. Where
+and values only the reserves that both readings schedule, so neither reading cuts anything
+at the planned efficiency √0.85 (for the small cuts at a lower engine efficiency see
+"Caveats" below). Where
 the down row holds Regulation below what the up row allows, `maxmin` fills the gap with
 Contingency, which only the up row limits.
 
@@ -61,7 +63,9 @@ the LP and after clearing with pro rata and energy-first cuts):
 
 Every FAQ-objective plan is cut by nothing under all six one-sided variants (0.0 MW in every
 period; the revenue is identical across them), and `maxmin` is cut by nothing under all
-nine. The taker evaluation (actual prices)
+nine (at the planned efficiency √0.85). The "worst" column of this table covers these nine
+variants; the decision table below covers twelve, so its worst cases can be lower (p = 0,
+m = 0.5: 782.5k here, 780.4k there). The taker evaluation (actual prices)
 ranks the same: p = 0 1,694.8k / 864.5k, `maxmin` 1,538.1k under both, Regulation only
 1,348.7k. In the `maxmin` plan Regulation earns 977.5k, Contingency 378.7k and energy 58.5k
 per 30 days; under p = 0 Regulation earns 1,452.8k, energy 98.1k and Contingency 10.2k.
@@ -78,8 +82,9 @@ less than Regulation only. The FAQ text favours the one-sided reading (Q8 lists 
 with discharge, Primary and Contingency and gives only the 5 % limit), but Q9 limits all
 four products "to ensure that the BESS remains within its prescribed operating range of
 5 %–95 %", and the real rule is two-sided. We do not rate the two-sided reading below about
-20 %, so the default is `maxmin`: it is the minimax-regret choice, it is never cut by any
-variant we can construct, and it still earns +184.5k per 30 days over Regulation only. **If
+20 %, so the default is `maxmin`: it is the minimax-regret choice, it is cut by none of the
+twelve FAQ variants at the planned efficiency (and only slightly at a lower engine
+efficiency; "Caveats" below), and it still earns +184.5k per 30 days over Regulation only. **If
 EMA confirms the one-sided reading, set `p_reg_two_sided = 0` (+146.5k per 30 days); if it
 confirms the two-sided reading, keep `maxmin`** (p = 1 with one-sided offers earns less,
 1,308.1k, because it offers no Contingency where Regulation is cut).
@@ -100,7 +105,8 @@ confirms the two-sided reading, keep `maxmin`** (p = 1 with one-sided offers ear
   plan (p = 0, margin 2 MWh) waited until Nov 2 00:00 before lifting the SOC from 50 MWh and
   offered only 79.2 MW of Regulation in the 48 periods of Nov 1.
 - *Period 1.* The SOC starts at 50 MWh, where the strict cap allows 83.0 MW of upward
-  capacity (82.1 MW with the margin). The programme lifts the SOC when the reserve value
+  capacity, with the default margin of 0 MWh (82.1 MW with the 0.5 MWh margin of 5 Dec).
+The programme lifts the SOC when the reserve value
   pays for the charge; it does not need a hand-made rule. In `maxmin` the down row also
   matters: at 50 MWh it allows 97.6 MW of Regulation, so the best constant SOC for both
   rows is 53.65 MWh (Eq. (27e)).
@@ -150,8 +156,8 @@ EMA's stack publication rule) and on November's lead-2 h forecast market. The th
 variants are the pre-FAQ engine (`old`); six one-sided ones (strict, `no_eta` and `net`
 upward caps in the clearing LP; the strict cap applied after clearing with pro-rata,
 energy-first and AS-first cuts); and the same six with the two-sided Regulation row
-(Eq. (27d)). "Worst" is the lowest of the twelve FAQ variants. Revenue is per 30 days in
-thousand S$.
+(Eq. (27d)). "Worst" in this subsection is the lowest of these twelve FAQ variants (the
+walk-forward table above uses nine). Revenue is per 30 days in thousand S$.
 
 **Decision table** (Aug-Oct, maker unless stated; cuts are the mean MW cut in a period with
 a cut × the periods with a cut per 30 days, under the reference variants; SOC is the
@@ -183,9 +189,9 @@ under it; Nov is November's forecast market, maker):
 The perfect-foresight rows (`pfplan`) plan the FAQ objective on each period's realised stack,
 net demand and requirements with the same grid, margin, ramp limit, terminal SOC and offers;
 they bound what better forecasts could add. The default reaches 98 % of its bound
-(1,414.6k against 1,446.0k at m = 0.5), p = 0 99 %. No FAQ plan with its planned offers
-is cut under any one-sided variant, and the max-min plans are cut under none of the
-twelve. The taker evaluation ranks
+(1,414.6k against 1,446.0k at m = 0.5), p = 0 99 %. At the planned efficiency √0.85 no FAQ
+plan with its planned offers is cut under any one-sided variant, and the max-min plans are
+cut under none of the twelve. The taker evaluation ranks
 the policies in the same order.
 
 **Expected value and regret over the reading of Regulation.** Let q be the probability that
@@ -269,7 +275,8 @@ What the sensitivities show:
 
 **Recommendation.** Submit the max-min plan with no SOC margin (the default since 7 Dec,
 workbook `66a433c3...`). It earns 1,423.1k per 30 days on Aug-Oct and 1,146.3k on the
-November forecast market under all twelve FAQ variants, it is never cut, it beats
+November forecast market under all twelve FAQ variants, none of which cuts it at the
+planned efficiency, it beats
 Regulation only by 193.0k (146.1k in November), it maximises the expected revenue for any
 probability of the two-sided reading above about 0.22, and it has the smallest maximum
 regret of all candidates. The FAQ text favours the one-sided reading (Q8 groups Regulation with
@@ -280,6 +287,41 @@ and the market rules are two-sided (RC390 D.19A.4); we put the two-sided reading
 reading before the freeze, run `config/scenarios/faq_one_sided.toml` (+139.4k per 30 days
 under that reading; November 1,285.6k); if it confirms the two-sided reading, keep the
 default.
+
+**Caveats.**
+
+- *Engine efficiency and cuts.* "Not cut" holds at the planned efficiency η = √0.85. With
+  m = 0 the bid tables keep at least 0.076 MW of slack on the upward cap and 0.017 MW on the
+  down row (27d), so a slightly lower engine efficiency cuts small amounts. At η = 0.922 the
+  one-sided variants still cut nothing, but the two-sided row in the LP cuts Regulation in
+  4,033 of the 4,416 Aug-Oct periods by 0.09 MW on average (1,422.0k, −1.1k per 30 days).
+  At η = 0.9215 the strict upward cap in the LP cuts 3,317 periods (1,416.2k, −6.9k), still
+  above the m = 0.5 plan under the same stress (1,413.9k). Details are in
+  [`market_model.md`](market_model.md), "The FAQ-aware plans under every variant".
+- *End-of-month floor.* With m = 0 the month ends at 50 MWh only if EMA's efficiency is at
+  least √0.85 (at 0.922 it ends at 50.06-50.11 MWh). At 0.9215 it ends at 48.9-49.4 MWh
+  (strict cap in the LP), for m = 0 and m = 0.5 alike, because the margin protects the
+  5-95 MWh limits, not the terminal target. FAQ Q7's "approximately 92.20 %" makes √0.85 or
+  0.922 the likely value.
+- *A physical reading of the down row.* If EMA's engine credited a discharge only with its
+  MW in the down row (g − d + R ≤ (95 − S)/(η h) instead of (27d)), the max-min plan would
+  be cut in about 75 periods per 30 days (−2.2k per 30 days), and the November workbook in
+  45 discharge periods by at most 7.18 MW. The planner does not model this reading; it
+  does not change the decision (p = 0 earns 792.4k under it).
+- *Reserve prices in the plan.* The forecast ladder that gives R̄(x) and K̄(x) in Eq. (34) is
+  cleared with the offer (32) (Regulation min(100, 100 − x), Contingency only while
+  charging), not with the max-min offer actually submitted, which offers Contingency in
+  1,413 of the 1,440 November periods (up to about 62 MW at idle and high SOC) and much
+  less than 100 MW of Regulation at low or high SOC (for example 37.6 MW at S = 77.7 MWh).
+  Since our offer is large against the Aug-Oct requirements (Regulation 105 MW, Contingency
+  480 MW), the planned reserve prices are an approximation. This affects which SOC path the
+  plan chooses, not the evaluated revenue, which every settlement above computes with the
+  submitted offers.
+- *Number of engine variants.* The walk-forward table at the top covers nine variants, the
+  decision table twelve. An independent replica added `no_eta` and `net` with the two-sided
+  row after clearing (fourteen in all): the max-min plan earns 1,423.1k under both, while
+  the worst case of p = 0.25 falls to 968.8k (from 999.2k) and that of p = 1 to 1,203.5k
+  (from 1,206.3k); the ranking is unchanged.
 
 ## Pre-FAQ strategy (`objective = "legacy"`)
 
@@ -724,7 +766,8 @@ November. The full numbers, the other scenario configs and the probes are in
 What a redesign should do (in order of value):
 
 1. **Keep the SOC at every period start at or above 59.2 MWh** (5 + 100 × 0.5 / 0.922), so
-   100 MW of discharge plus Regulation is never cut, under every reading of the FAQ: charge
+   100 MW of discharge plus Regulation is not cut under the one-sided readings of the FAQ
+   (the two-sided row (27d), considered later, cuts Regulation at this SOC): charge
    about 10 MWh in the first period of the month (2.6k per 30 days) instead of sitting at
    50 MWh, where 17 MW of Regulation is cut in every period (-251k per 30 days).
 2. **Value the SOC-dependent cap inside the SOC programme** instead of a hard floor: the
@@ -798,8 +841,8 @@ with each config's Aug-Oct gain against the default under the same assumption, i
   faster or no limit costs nothing, a slower one would need a smaller value.
 - **Regulation and the SOC headroom below 95 %** (open after the FAQ; put to EMA). Is
   scheduled Regulation limited only by the energy above 5 % (Q8 as written) or also by the
-  headroom below 95 % (RC390 D.19A.4)? The default (max-min) is never cut under either
-  reading; if EMA confirms the one-sided reading, `config/scenarios/faq_one_sided.toml`
+  headroom below 95 % (RC390 D.19A.4)? The default (max-min) is not cut under either
+  reading at the planned efficiency √0.85; if EMA confirms the one-sided reading, `config/scenarios/faq_one_sided.toml`
   earns about +139k per 30 days more ("Decision evaluation").
 - **SOC breaches.** Answered by FAQ Q8/Q9: the engine limits the scheduled quantities so
   that the SOC stays within 5-95 %, without penalty. The FAQ-aware plan offers only what

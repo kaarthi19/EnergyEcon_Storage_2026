@@ -327,12 +327,14 @@ class FaqReserveModel:
         A2 = (S_max - m - S) / (eta h) + d / eta^2 - g                down row (27d), two-sided reading
 
     ``offer`` decides the reserve MW we offer: ``one_sided`` (the allocation feasible under the
-    strict one-sided rows, never cut by a one-sided engine), ``two_sided`` (feasible under both
-    readings, never cut by any engine), ``union`` (Regulation of the one-sided allocation and
+    strict one-sided rows, not cut by a one-sided engine at the planned efficiency),
+    ``two_sided`` (feasible under both readings of Eq. (27d) at the planned efficiency; an
+    engine with a lower efficiency, or the 'physical' down row g - d + R <= (95 - S)/(eta h),
+    can cut small amounts), ``union`` (Regulation of the one-sided allocation and
     the larger stacked reserve of the two, within the signed row (7f)/(12f)). The engine then schedules ``allocate`` of the rows
     with the offers as upper bounds (an in-LP engine keeps the dearer product). ``p`` is the
     probability of the two-sided reading: the value per MW-price is (1 - p) x one-sided MW +
-    p x two-sided MW. ``p = 'maxmin'`` offers ``two_sided`` and values the MW both readings
+    p x two-sided MW. ``p = 'maxmin'`` offers ``two_sided`` (overriding ``offer``) and values the MW both readings
     schedule (they are equal). ``stack=False`` offers no stacked reserve."""
 
     def __init__(self, grid: ActionGrid, cfg: Config, p="maxmin", offer: str = "one_sided",

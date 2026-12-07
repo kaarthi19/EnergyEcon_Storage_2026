@@ -17,7 +17,8 @@ under its FAQ of 4 Dec 2026: discharge and reserves limited by the energy above 
 a charge counted negatively in the 100 MW rule (Q11/Q12), √0.85 efficiency each way (Q7).
 Because the FAQ leaves open whether Regulation is also limited by the headroom below 95 %,
 the default plan (`p_reg_two_sided = "maxmin"`) offers only what both readings schedule, so
-no reading cuts any offer. In walk-forward tests on August-October (maker) it earns
+neither reading cuts any offer at the planned efficiency √0.85 (a slightly lower engine
+efficiency causes small cuts; see [`docs/strategy.md`](docs/strategy.md), "Caveats"). In walk-forward tests on August-October (maker) it earns
 1,423.1k S$ per 30 days under every variant of EMA's FAQ engine we could construct,
 against 1,230.1k for Regulation only and 926.0k for the pre-FAQ plan; if EMA confirms the
 one-sided reading, `config/scenarios/faq_one_sided.toml` (`p_reg_two_sided = 0`) earns
@@ -246,7 +247,7 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
   | `offer_price_min`, `offer_price_max` | 0, 4500 | offer price bounds (FAQ Q14) |
   | `[strategy.full] objective` | `"faq"` | `"faq"`: the stage values include the reserves EMA's FAQ engine schedules at each start-of-period SOC (Eq. (31)-(35)); `"legacy"`: the pre-FAQ objective |
   | `[strategy.full] p_reg_two_sided` | `"maxmin"` | weight in [0, 1] of the two-sided Regulation reading, or `"maxmin"` (offer only what both readings schedule); 0 if EMA confirms the one-sided reading |
-  | `[strategy.full] faq_offer`, `faq_stack`, `plan_margin_mwh`, `soc_conventions` | `"one_sided"`, `"contingency"`, 0.0, `"auto"` | offered reserves (`"two_sided"`, `"union"`), the reserve stacked on Regulation, the SOC margin of the FAQ plan (MWh), the SOC conventions of the plan (sqrt only for `"faq"`) |
+  | `[strategy.full] faq_offer`, `faq_stack`, `plan_margin_mwh`, `soc_conventions` | `"one_sided"`, `"contingency"`, 0.0, `"auto"` | offered reserves (`"two_sided"`, `"union"`), the reserve stacked on Regulation, the SOC margin of the FAQ plan (MWh), the SOC conventions of the plan (sqrt only for `"faq"`). `faq_offer` is ignored when `p_reg_two_sided = "maxmin"`, which always offers `"two_sided"`; the manifest records the effective mode as `plan.info.faq.offer` |
   | `[strategy.full] no_charge_in_events` | not set | ban charging in event windows; not set = true for `"legacy"`, false for `"faq"` |
   | `soc_margin_mwh` | 2.0 | SOC margin inside 5-95 MWh kept by the legacy planner (the FAQ plan uses `plan_margin_mwh` = 0) |
   | `terminal_soc_frac` | 0.5 | minimum SOC at the end of the month, under every convention |

@@ -167,7 +167,11 @@ which is largest at
     S* = (S_max + S_min η²) / (1 + η²) = 53.65 MWh   (η = η_c = η_d = √0.85),            (27e)
 
 where both rows allow 89.7 MW. At S_t = 60 MWh the down row allows 75.9 MW, at 50 MWh the
-up row binds (83.0 MW). In `post` mode (28d) follows (28): if g′ + β_R exceeds
+up row binds (83.0 MW). (27d) credits a discharge with d/(η_c η_d) of headroom. A stricter,
+"physical" reading would count only the net power taken in when Regulation-down is
+activated while discharging, g − d + β_R ≤ (S_max − S_t)/(η_c h); the engine does not
+implement it, and its cost to the submitted plan is reported in
+[`market_model.md`](market_model.md). In `post` mode (28d) follows (28): if g′ + β_R exceeds
 (S_max − S_t)/(η_c h) + d′/(η_c η_d), the excess is removed from the charge and Regulation in
 the same order (`pro_rata`: both in proportion; `energy_first`: the charge first;
 `as_first`: Regulation first), and the reserves are then cut pro rata if the smaller charge
@@ -422,8 +426,11 @@ the two-sided reading (27d) also holds Regulation to A₂:
 
 The dearer product is served first, as the clearing LP does with two always-clearing offers.
 The offered MW (o_R, o_K) are (`faq_offer`) `one_sided`: alloc(∞, ∞, ∞), the most the
-one-sided rows schedule, so a one-sided engine never cuts them; `two_sided`: alloc(A₂, ∞, ∞),
-which no engine variant cuts; `union`: the one-sided R with the larger K of the two, held
+one-sided rows schedule, so a one-sided engine at the planned efficiency η = √0.85 does not
+cut them; `two_sided`: alloc(A₂, ∞, ∞), which none of the twelve FAQ engine variants cuts at
+η = √0.85 (an engine efficiency slightly below √0.85, or the tighter "physical" down row
+g − d + R ≤ (S_max − S)/(η h), cuts small amounts; [`market_model.md`](market_model.md),
+"The FAQ-aware plans under every variant"); `union`: the one-sided R with the larger K of the two, held
 to the signed row (min(max(K₁, K₂), P_max − x − R)), which a one-sided engine may cut. Under
 reading j the engine then schedules (R_j, K_j) = alloc(A₂ⱼ, o_R, o_K), with A₂₁ = ∞ and
 A₂₂ = A₂.
@@ -432,7 +439,8 @@ A₂₂ = A₂.
 
     F_t(Y, x) = h [ x Ē_t(x) + (1 − p)(R̄_t(x) R₁ + K̄_t(x) K₁) + p (R̄_t(x) R₂ + K̄_t(x) K₂) ] − hurdle   (34)
 
-With p = `"maxmin"` the offers are `two_sided`, both readings schedule the same MW, and (34)
+With p = `"maxmin"` the offers are `two_sided` whatever `faq_offer` says (the plan info
+records the effective mode as `faq.offer`), both readings schedule the same MW, and (34)
 values them (R₁ = R₂, K₁ = K₂): the plan that maximises the revenue it is sure of under
 both readings, period by period.
 

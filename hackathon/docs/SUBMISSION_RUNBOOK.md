@@ -20,8 +20,11 @@ This runbook covers everything from freezing the code to making the repository p
 **State on 7 Dec 2026.** The default strategy changed after EMA's FAQ of 4 Dec: it is now
 the FAQ-aware max-min plan with no SOC margin (`python/docs/strategy.md`, "Decision
 evaluation"). The three hashes above are those of that default, generated on the
-development branch `claude/epic-babbage-uygtar`; the submission repository must be updated
-from that branch before the freeze, and the 27 Nov notes below describe its older state.
+development branch. The submission repository's `python/` is synced, before the freeze,
+from the development branch's final commit (named by its hash in the sync commit's message
+on `main`), and the November workbook regenerated from the synced tree must reproduce the
+three hashes above. The 27 Nov notes below describe the submission repository's older
+state.
 If EMA confirms before the freeze that Regulation is limited on the upward side only, use
 `config/scenarios/faq_one_sided.toml` instead (workbook
 `72fabb62d299a2317043944e8569a9093547e4a9b7265c511af21751aa9575c6`, plan CSV
@@ -74,7 +77,7 @@ Tick every item before the email goes out.
 - [ ] The manifest shows `rows` = 5760, `roundtrip_ok` = true, and `validation.errors` = 0 with `validation.warnings` = 0.
 - [ ] The manifest's `information_audit.leaks` is 0. The run completes `assert_no_leak()` without error.
 - [ ] `input_warnings` and `plan.info.warnings` are both empty. `plan.info.calendar_check.ok` is true.
-- [ ] `run_info.git.commit` is the tag's commit and `run_info.git.dirty` is false.
+- [ ] For a run from a git clone: `run_info.git.commit` is the tag's commit and `run_info.git.dirty` is false. A run from the zip (or any `git archive` copy) has no `.git` folder and records `run_info.git` as `{"branch": null, "commit": null, "dirty": null}`; that is expected, and the workbook SHA-256 is then the check.
 - [ ] `python -m bessbid validate submission.xlsx` prints `OK: no violations` and exits with code 0.
 
 **Timing (information) rules.** The code enforces these and the manifest audits them. Confirm that nothing overrode them:
@@ -114,7 +117,7 @@ cd /home/user/bess-bidding-algorithm
 git fetch origin                      # see what GitHub holds; reconcile if main differs
 git status --porcelain                # must print nothing
 git log --oneline -5
-diff -rq python <py-build checkout>/python -x .venv -x __pycache__ -x .ruff_cache -x .pytest_cache   # optional: same code as the dev branch
+diff -rq python <development checkout at the synced commit>/python -x .venv -x __pycache__ -x .ruff_cache -x .pytest_cache   # optional: same code as the development branch
 git tag -a v1.0-submission -m "EMA BESS hackathon Phase 1 submission (November 2026 bids)"
 git show --no-patch v1.0-submission
 # human step, once step 2 passes:

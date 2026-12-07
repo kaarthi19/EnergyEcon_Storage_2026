@@ -17,7 +17,8 @@ Layers
 2. **Events.** The same programme covers the 19-day stress event: the month-ahead values
    (one decision at the first period's gate) see the calendar's event days, so the
    continuation value makes the battery arrive full; inside event windows discharge may go
-   up to 100 MW and charging is banned. An optional exception (``event_recharge``, off by
+   up to 100 MW, and charging is banned with ``objective = 'legacy'`` or
+   ``no_charge_in_events = True`` (the FAQ objective allows it by default). An optional exception (``event_recharge``, off by
    default) lifts the ban in cheap night periods of the 19-day windows, so the battery can
    refill for the second surge morning; it lost money in Sep and Oct (docs/strategy.md).
 3. **Guards at each period's gate.** At ``T - 65 min`` the lead-2 h forecast of T (T's own
@@ -96,9 +97,11 @@ class FullParams:
     #: weight of the two-sided Regulation reading (Eq. (27d)) in the expected stage value, in
     #: [0, 1]; or 'maxmin': offer only what both readings schedule and value that
     p_reg_two_sided: float | str = "maxmin"
-    #: reserve MW offered: 'one_sided' (the allocation feasible under the one-sided rows, never
-    #: cut there), 'two_sided' (feasible under both readings, never cut by any engine), 'union'
-    #: (one-sided Regulation and the larger stacked reserve of the two)
+    #: reserve MW offered: 'one_sided' (the allocation feasible under the one-sided rows, not
+    #: cut there at the planned efficiency), 'two_sided' (feasible under both readings at the
+    #: planned efficiency sqrt(0.85)), 'union' (one-sided Regulation and the larger stacked
+    #: reserve of the two). Ignored when p_reg_two_sided = 'maxmin', which always offers
+    #: 'two_sided'; the plan info records the effective mode as info['faq']['offer']
     faq_offer: str = "one_sided"
     #: reserve stacked on Regulation when the SOC cap leaves room (in practice while charging,
     #: FAQ Q11): 'contingency', 'primary' or 'none'
@@ -114,7 +117,8 @@ class FullParams:
     #: under every engine variant, also with an engine efficiency of 0.922 or 0.9215
     #: (docs/strategy.md, "Decision evaluation")
     plan_margin_mwh: float | None = 0.0
-    #: largest charge MW (charging is banned inside events unless ``event_recharge`` allows it)
+    #: largest charge MW. Charging inside event windows is banned only with objective =
+    #: 'legacy' or no_charge_in_events = True (then ``event_recharge`` can allow exceptions)
     charge_cap_mw: float = 50.0
     #: largest discharge MW outside event windows
     discharge_cap_mw: float = 50.0
@@ -680,7 +684,10 @@ def plan_month(month: str, infoset, cfg: Config, params: FullParams | None = Non
         "event_charge_mwh": float(chg[ev].sum() * cfg.period_hours),
         "guard_blocked_periods": int((tag == "guard_blocked").sum()),
         "ramp_mw": float(ramp) if use_ramp else None,
-        **({"faq": {"p_reg_two_sided": p.p_reg_two_sided, "offer": p.faq_offer, "stack": p.faq_stack,
+        # "offer" is the effective offer mode (rmodel.offer): 'two_sided' under p = 'maxmin',
+        # whatever faq_offer says; "offer_param" is the faq_offer parameter as set.
+        **({"faq": {"p_reg_two_sided": p.p_reg_two_sided, "offer": rmodel.offer,
+                    "offer_param": p.faq_offer, "stack": p.faq_stack,
                     "soc_margin_mwh": cfg.soc_margin_mwh,
                     "conventions": [list(c) for c in cfg.efficiency_conventions],
                     "soc_start_min": float(faq_cols["soc_faq_start"].min()),

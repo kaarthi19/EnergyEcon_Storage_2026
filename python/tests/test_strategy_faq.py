@@ -1,7 +1,7 @@
 """The full strategy with the FAQ objective (the default) on the synthetic market: the offers
 follow the FAQ offered-MW rule and the strict one-sided SOC cap, the SOC stays inside the
 limits under the square-root convention, replays under EMA's FAQ engine variants cut nothing,
-'maxmin' is never cut under the two-sided reading either, and the information cut holds."""
+'maxmin' is not cut under the two-sided reading either (engine efficiency sqrt(0.85)), and the information cut holds."""
 
 from __future__ import annotations
 
@@ -97,6 +97,7 @@ def test_offers_follow_the_faq_rules(planned):
     assert chg.any() and (frame["stack_mw"].to_numpy()[chg] > 0).any()
     assert np.isclose(frame.loc[chg, "regulation_mw"], 100.0).mean() > 0.5
     assert inf["faq"]["p_reg_two_sided"] == PARAMS.p_reg_two_sided
+    assert inf["faq"]["offer"] == inf["faq"]["offer_param"] == PARAMS.faq_offer == "one_sided"
 
 
 def test_plan_soc_under_the_sqrt_convention(planned):
@@ -132,6 +133,8 @@ def test_replay_under_faq_engines_cuts_nothing(planned, md, variant):
 def test_maxmin_is_never_cut_under_either_reading(planned_maxmin, md):
     bids, frame, inf = planned_maxmin
     _check_offers(bids, frame, inf, two_sided=True)
+    # 'maxmin' overrides faq_offer; the plan info records the effective offer mode
+    assert inf["faq"]["offer_param"] == "one_sided" and inf["faq"]["offer"] == "two_sided"
     for two in (False, True):
         for where, cut in (("in_lp", "pro_rata"), ("post", "energy_first")):
             f = faq_config(CFG, two_sided=two).replace(engine_soc_where=where, engine_soc_cut=cut)

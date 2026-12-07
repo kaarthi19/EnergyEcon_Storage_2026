@@ -100,11 +100,11 @@ fixed_timestamp = "2026-11-01T00:00:00"   # workbook created/modified time (keep
 # reproduces the pre-FAQ workbook).
 objective = "faq"
 p_reg_two_sided = "maxmin"       # weight of the two-sided Regulation reading, in [0, 1], or "maxmin" (offer and value only what both readings schedule)
-faq_offer = "one_sided"          # reserve MW offered: "one_sided", "two_sided" or "union"
+faq_offer = "one_sided"          # reserve MW offered: "one_sided", "two_sided" or "union"; ignored when p_reg_two_sided = "maxmin" (always "two_sided")
 faq_stack = "contingency"        # reserve stacked on Regulation where the SOC cap leaves room: "contingency", "primary", "none"
 soc_conventions = "auto"         # SOC limits of the plan: "faq" (sqrt split, FAQ Q7), "all", "auto" (faq/legacy)
 plan_margin_mwh = 0.0            # SOC margin of the FAQ objective's plan (MWh); legacy uses soc_margin_mwh
-charge_cap_mw = 50.0             # largest charge (MW); charging is banned inside event windows
+charge_cap_mw = 50.0             # largest charge (MW); charging inside event windows is banned only with objective = "legacy" or no_charge_in_events = true
 discharge_cap_mw = 50.0          # largest discharge outside event windows (MW)
 event_discharge_cap_mw = 100.0   # largest discharge inside event windows (MW)
 # no_charge_in_events = true     # ban charging inside calendar event windows; default "not set": true

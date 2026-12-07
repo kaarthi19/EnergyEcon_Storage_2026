@@ -170,8 +170,11 @@ in_lp; full 1,755.3 / 979.1; hold 60 MWh 1,622.9 / 1,622.9; band [60, 93] 1,675.
 1,675.1; band [60, 93] + Contingency 1,683.9 / 1,692.0.
 
 The probes are bid tables built by the script: *hold X* charges at 3000 in period 1 to X MWh
-(sqrt convention; Regulation 100 minus the charge in that period), then offers Regulation
-100 at 0.01 only; zero activation keeps the SOC at X. *band [B, 93]* is the full strategy
+(sqrt convention), then offers Regulation 100 at 0.01 only; zero activation keeps the SOC at
+X. In the charging period the probe offers Regulation 100 under the FAQ offered-MW rule
+(`capacity_rule = "faq"`, Q11; the charge counts negatively), and 100 minus the charge under
+the pre-FAQ strict rule; the table above was built under the strict rule, the table in the
+next subsection under the FAQ rule. *band [B, 93]* is the full strategy
 planned with SOC limits [B, 95] and a 2 MWh margin (soc_min_frac = (B − 2)/100, initial and
 terminal SOC B) plus an extra charge in period 1 that lifts the real SOC from 50 to B MWh;
 everything else is the default (all three efficiency conventions, 50 MW caps, ramp 42 MW).
@@ -196,7 +199,9 @@ rule).
   `as_first` and `in_lp` drain it. The perfect-foresight plan of the old engine collapses the
   same way (989.9k): with these rules the old objective is wrong, not the forecast.
 - *The value is in keeping the SOC above 59.2 MWh.* With S ≥ 5 + 100 × 0.5 / 0.922 = 59.2 MWh
-  at every period start, 100 MW of discharge plus Regulation is never cut, under any variant.
+  at every period start, 100 MW of discharge plus Regulation is not cut under any of the
+  one-sided variants above (the two-sided row (27d) cuts Regulation at this SOC; see the
+  next subsection).
   Charging 10 MWh in period 1 and then offering Regulation 100 (hold 60) earns 1,478.2k:
   +248.1k over Regulation only, for a charge that costs 2.6k. Holding higher costs about
   2.6k per 10 MWh and earns nothing more.
@@ -235,10 +240,38 @@ the plan; p = weight of the two-sided reading):
 | *probe* hold 53.65 MWh | 1,479.9 | 1,328.3 | 1,440.0 | 1,328.4 | 1,327.2 | 1,327.2 | 1,327.2 | 1,328.3 | 1,327.2 | 1,327.2 | 1,327.2 |
 | *probe* band [60, 93] | 1,527.5 | 1,527.6 | 1,527.6 | 1,527.7 | 1,527.6 | 1,527.6 | 1,527.6 | 793.5 | 1,004.5 | 1,075.8 | 790.3 |
 
+In the `post energy first, 2s` column the hold-60 probe's period-1 offer (a 21.6 MW charge
+plus Regulation 100, i.e. 121.6 MW against the 97.6 MW the down row allows at 50 MWh) loses
+its whole charge, so the SOC stays at 50 MWh: that figure (1,227.1k) does not measure
+holding 60 MWh and is close to Regulation only (1,228.7k).
+
 `no_eta` and `net` with the two-sided row give the same as `strict, in_lp, 2s` for every
-FAQ plan. The max-min plan is cut in no period under any of the twelve FAQ variants, and
-also when the engine's efficiency is 0.922 exactly (Q7: "approximately 92.20 %"; 1,423.1k /
-1,422.0k one- / two-sided) or 0.9215 (1,416.2k). Under the two-sided reading a high SOC
+FAQ plan. At the planned efficiency η = √0.85 the max-min plan is cut in no period under
+any of the twelve FAQ variants of the table, nor under three further forms settled by an
+independent replica: `no_eta` and `net` with the two-sided row applied after clearing
+(pro-rata cut) and the RC390 D.19A form of both rows (1,423.1k under each). The bid tables
+have little slack, however (at least 0.076 MW on the upward cap and 0.017 MW on the down
+row (27d) in every month), so a slightly lower engine efficiency produces small cuts:
+
+- *η = 0.922* (Q7 to the letter, "approximately 92.20 %"): no cut under the one-sided
+  variants (1,423.1k); under the two-sided row in the LP, Regulation is cut in 4,033 of the
+  4,416 Aug-Oct periods by 0.09 MW on average (357 MW-periods in total), 1,422.0k (−1.1k
+  per 30 days); after clearing with the pro-rata cut, 1,423.0k.
+- *η = 0.9215* (stress): the strict upward cap in the LP cuts 3,317 periods (2,594
+  MW-periods, mostly Contingency), 1,416.2k (−6.9k) under both readings; the energy-first
+  and pro-rata two-sided `post` variants give 1,421.2k and 1,418.0k. The month then ends at
+  48.9-49.4 MWh instead of 50 MWh. The plan with m = 0.5 MWh earns less under the same
+  stress (1,413.9k), so m = 0 remains the better choice.
+
+*A physical reading of the down row.* (27d) credits a discharge d with d/η² of headroom.
+If the engine instead counted the net power a discharging battery takes in when
+Regulation-down is activated, R − d, the row would be g − d + R ≤ (95 − S)/(η h), which is
+tighter in discharge periods. Our engine does not implement this form and the planner does
+not use it. Settled by the independent replica, it cuts the max-min plan (m = 0) in about
+75 periods per 30 days (3.2 MW on average): 1,420.9k (−2.2k per 30 days; taker −2.5k;
+m = 0.5: 1,413.1k, −1.5k). The November workbook would be cut in 45 of its 55 discharge
+periods, by at most 7.18 MW (3.43 MW on average). The p = 0 plan earns 792.4k under this
+reading, so the decision is unchanged. Under the two-sided reading a high SOC
 costs Regulation (hold 60 MWh loses 353k against the one-sided reading); the max-min plan
 keeps the SOC near 64 MWh on average but offers Contingency instead of Regulation where
 the down row binds. The decision table, perfect-foresight bounds and sensitivities are in

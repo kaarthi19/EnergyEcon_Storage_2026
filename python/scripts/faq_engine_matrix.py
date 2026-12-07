@@ -28,8 +28,13 @@ min(100, 100 - x) plus Contingency |x| while charging) and with Regulation 100 -
 Probes (bid tables built here, no planning):
 
 * ``reg100``: 100 MW of Regulation at 0.01 in every period (the fallback);
-* ``hold<X>``: charge in period 1 (at 3000) to X MWh under the sqrt convention, Regulation
-  100 - charge in that period, then Regulation 100 only (zero activation keeps SOC at X);
+* ``hold<X>``: charge in period 1 (at 3000) to X MWh under the sqrt convention, then
+  Regulation 100 only (zero activation keeps SOC at X). The charging period offers
+  Regulation ``"fill"``: 100 MW under ``capacity_rule = "faq"`` (the charge counts
+  negatively, FAQ Q11), 100 - charge under the pre-FAQ ``"strict"`` rule. Under the
+  two-sided row with the energy-first ``post`` cut, the period-1 excess (charge + 100 MW
+  against the down row's limit at 50 MWh) is taken from the charge first (for X = 60 the
+  whole charge goes, and the SOC stays at 50 MWh), so that figure does not measure holding X;
 * ``hold<X>_c``: the same, with Regulation 100 plus Contingency equal to the charge MW
   while charging (net offered sum 100, FAQ Q11);
 * ``<strategy>_r100c``: a planned strategy with Regulation 100 and Contingency = |charge|

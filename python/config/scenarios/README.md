@@ -4,9 +4,11 @@
 
 The default (`config/default.toml`) is the FAQ-aware max-min plan (`objective = "faq"`,
 `p_reg_two_sided = "maxmin"`, `plan_margin_mwh = 0`; workbook
-`66a433c352c4e1a2a3bce82d9813248450e63094fb369ca532aa57b694866803`). It is never cut under
-either reading of the one question the FAQ leaves open, so only one answer still calls for
-a different config:
+`66a433c352c4e1a2a3bce82d9813248450e63094fb369ca532aa57b694866803`). At the planned
+efficiency √0.85 it is not cut under either reading of the one question the FAQ leaves open
+(a slightly lower engine efficiency causes small cuts, −1.1k to −6.9k per 30 days; see
+[`../../docs/strategy.md`](../../docs/strategy.md), "Caveats"), so only one answer still
+calls for a different config:
 
 | If EMA says | Use config | Aug-Oct, maker, per 30 d, under that answer | November forecast market | Workbook SHA-256 |
 |---|---|---|---|---|
