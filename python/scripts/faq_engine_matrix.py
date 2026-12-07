@@ -16,6 +16,15 @@ from EMA's confidential data):
     # 3. a November workbook on the lead-2 h forecast market of November
     python scripts/faq_engine_matrix.py november --data-dir D --work-dir W --out O --bids X.xlsx
 
+    # perfect-foresight plans of the FAQ objective (realised ladders; an upper bound), then
+    # settle them like any planned strategy (``matrix --no-probes --out O/pf``)
+    python scripts/faq_engine_matrix.py pfplan ... --out O/pf --variant pf_pmm: --variant pf_p0:p_reg_two_sided=0
+
+Options of ``matrix`` (and ``november``): ``--fill NAME ...`` also settles each named planned
+strategy with its planned energy but the largest reserve offer (``NAME_fill``: Regulation
+min(100, 100 - x) plus Contingency |x| while charging) and with Regulation 100 - |x| only
+(``NAME_r100mE``); ``--holds X ...`` restricts the hold probes to the given SOC targets.
+
 Probes (bid tables built here, no planning):
 
 * ``reg100``: 100 MW of Regulation at 0.01 in every period (the fallback);
@@ -218,6 +227,28 @@ def r100c_table(tbl: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     return to_table(out)
 
 
+def fill_table(tbl: pd.DataFrame, cfg: Config, form: str = "fill") -> pd.DataFrame:
+    """A plan's energy with the largest reserve offer instead of the planned feasible one.
+
+    ``form='fill'``: Regulation min(100, 100 - x) and, while charging, Contingency |x| (the
+    most the offered-MW rule (12f) allows; the engine cuts it to what the SOC rows allow);
+    ``form='r100mE'``: Regulation 100 - |x| and nothing else (the pre-FAQ offer form)."""
+    out = []
+    for pb in from_table(tbl):
+        x = sum(b.mw for b in pb.energy)
+        if form == "fill":
+            reg = min(cfg.power_mw, cfg.power_mw - x)
+            con = (Band(cfg.as_floor_price, round(-x, 1)),) if x < 0 else ()
+        elif form == "r100mE":
+            reg, con = cfg.power_mw - abs(x), ()
+        else:
+            raise ValueError(form)
+        reg = math.floor(reg * 10 + 1e-9) / 10
+        out.append(PeriodBid(pb.date, pb.period, energy=pb.energy, contingency=con,
+                             regulation=(Band(cfg.as_floor_price, reg),) if reg > 0 else ()))
+    return to_table(out)
+
+
 # ---------------------------------------------------------------------------------------------
 # matrix
 # ---------------------------------------------------------------------------------------------
@@ -239,12 +270,15 @@ def cmd_matrix(a) -> int:
     if not a.no_probes:
         tables["reg100"] = {m: to_table([regulation_only(s.date, s.period, cfg) for s in month_slots(m)])
                             for m in a.month}
-        for x in HOLD_TARGETS:
+        for x in (HOLD_TARGETS if a.holds is None else a.holds):
             tables[f"hold{x:g}"] = {m: hold_table(m, x, cfg) for m in a.month}
             tables[f"hold{x:g}_c"] = {m: hold_table(m, x, cfg, contingency=True) for m in a.month}
     for name in list(tables):
         if name == "default" or name.startswith("band"):
             tables[f"{name}_r100c"] = {m: r100c_table(t, cfg) for m, t in tables[name].items()}
+        if name in (a.fill or ()):
+            for form in ("fill", "r100mE"):
+                tables[f"{name}_{form}"] = {m: fill_table(t, cfg, form) for m, t in tables[name].items()}
     if not a.no_probes:
         if not a.no_pf:
             pf_path = out / "plans_pf"
@@ -279,6 +313,108 @@ def cmd_matrix(a) -> int:
             print(f"\nrevenue per 30 days, {mode}")
             print(piv.round(0).to_string())
     print(f"-> {out / a.csv}")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+# perfect foresight of the FAQ objective
+# ---------------------------------------------------------------------------------------------
+
+
+def faq_pf_ladder(month: str, data: MarketData, cfg: Config, levels, stack: str | None = "C") -> dict:
+    """Realised ladder of a month: each period's *actual* stack, net demand and requirements
+    cleared with the FAQ objective's offer at every energy level (the offer of
+    ``planner.ValueModel`` with ``offer_mode='faq'``), generator ramp state chained along the
+    no-BESS market from the first clearing period. Returns (n, n_levels) arrays E, P, C, R."""
+    from bessbid.backtest import REQ_COLS
+    from bessbid.engine import ClearingEngine
+    from bessbid.planner import ValueModel
+
+    eng = ClearingEngine(cfg, warm_start=False)
+    vm = ValueModel.__new__(ValueModel)  # only its offer builder is used (no forecaster)
+    vm.cfg, vm.offer_mode, vm.stack, vm.reg_price = cfg, "faq", stack, cfg.as_floor_price
+    offers = [vm._offer(float(x)) for x in levels]
+    cl = data.clearing.set_index("ts")
+    ts = pd.DatetimeIndex([s.start for s in month_slots(month)])
+    prev = None
+    for t in cl.index[cl.index < ts[0]]:
+        prev = eng.clear(data.stacks.period(int(data.stacks.index_of(t))), float(cl.at[t, "net_demand_mw"]),
+                         cl.loc[t, REQ_COLS].to_numpy(float), prev).gen_e
+    out = {k: np.zeros((len(ts), len(levels))) for k in ("E", "P", "C", "R")}
+    for i, t in enumerate(ts):
+        st = data.stacks.period(int(data.stacks.index_of(t)))
+        nd = float(cl.at[t, "net_demand_mw"])
+        rq = cl.loc[t, REQ_COLS].to_numpy(float)
+        for j, o in enumerate(offers):
+            r = eng.clear(st, nd, rq, prev, o)
+            out["E"][i, j], out["P"][i, j], out["C"][i, j], out["R"][i, j] = r.E, r.P, r.C, r.R
+        prev = eng.clear(st, nd, rq, prev).gen_e
+    return out
+
+
+def faq_pf_plan(month: str, lad: dict, cfg: Config, params) -> list[PeriodBid]:
+    """Hindsight-optimal plan of the FAQ objective (Eq. (31)-(35)) on a realised ladder: the
+    same action grid (charge <= ``charge_cap_mw``, discharge <= 100 MW in every period, no
+    event bans, no guard), SOC margin, terminal SOC, ramp limit, reserve model and offers as
+    :func:`bessbid.strategy_full.plan_month`. An upper bound, not a strategy."""
+    from bessbid.planner import (NEG, FaqReserveModel, StageValues, dp_backward_ramp, dp_forward_ramp,
+                                 ladder_prices, make_action_grid, ramp_active, terminal_values)
+    from bessbid.soc import y_terminal_min
+    from bessbid.strategy_full import _STACK, _faq_bids, plan_config
+
+    p = params
+    stack = _STACK[p.faq_stack]
+    pc = plan_config(cfg, p)
+    grid = make_action_grid(pc, max_charge_mw=p.charge_cap_mw,
+                            max_discharge_mw=max(p.discharge_cap_mw, p.event_discharge_cap_mw),
+                            y_step=p.y_step, charge_step_mw=p.charge_step_mw)
+    lv = np.asarray(p.levels, float)
+    Ex = ladder_prices(lad["E"], lv, grid.mw)
+    piR = ladder_prices(lad["R"], lv, grid.mw)
+    piK = ladder_prices(lad[stack], lv, grid.mw) if stack else np.zeros_like(piR)
+    model = FaqReserveModel(grid, pc, p=p.p_reg_two_sided, offer=p.faq_offer, stack=stack is not None)
+    F = StageValues(pc.period_hours * grid.mw[None, :] * Ex, piR, piK, model, pc.period_hours)
+    ramp = pc.bess_ramp_mw if p.ramp_mw is None else p.ramp_mw
+    if not ramp_active(ramp, pc):
+        ramp = 2 * pc.power_mw  # no limit
+    s0 = grid.state_of(pc.initial_soc_mwh)
+    zero = int(np.where(grid.mw == 0)[0][0])
+    V, pol = dp_backward_ramp(F, grid, None, terminal_values(grid, y_terminal_min(pc)), ramp, keep=[0])
+    if V[0][s0, zero] <= NEG / 2:
+        raise RuntimeError("no feasible perfect-foresight plan")
+    acts, states = dp_forward_ramp(pol, grid, s0, zero)
+    s_start = np.concatenate([[s0], states[:-1]])
+    r_first = piR[np.arange(len(acts)), acts] >= piK[np.arange(len(acts)), acts]
+    slots = month_slots(month)
+    bids, _ = _faq_bids(slots, grid.mw[acts], s_start, acts, r_first, np.zeros(len(acts), bool), model, cfg, p,
+                        np.array(["pf"] * len(acts), dtype=object))
+    return bids
+
+
+def cmd_pfplan(a) -> int:
+    """Perfect-foresight FAQ plans (one per --variant) written as ``plans/<name>/<month>.parquet``."""
+    from bessbid.strategy_full import _STACK, FullParams
+
+    out = Path(a.out)
+    _check_out(out, a.data_dir)
+    cfg = load_config(a.config)
+    base = load_strategy_options(a.config).get("full", {})
+    sets = [(n, FullParams.from_mapping({**base, **kv})) for n, kv in map(parse_variant, a.variant)]
+    ds = io.load_all(a.data_dir, a.work_dir)
+    md = MarketData.from_dataset(ds, start=cfg.stack_fit_start)
+    for month in a.month:
+        mcfg = cfg.replace(month=month)
+        ladders: dict = {}
+        for name, params in sets:
+            t0 = time.perf_counter()
+            key = _STACK[params.faq_stack]
+            if key not in ladders:
+                ladders[key] = faq_pf_ladder(month, md, mcfg, params.levels, key)
+            bids = faq_pf_plan(month, ladders[key], mcfg, params)
+            pdir = out / "plans" / name
+            pdir.mkdir(parents=True, exist_ok=True)
+            to_table(bids).to_parquet(pdir / f"{month}.parquet")
+            print(f"{name} {month}: perfect-foresight plan in {time.perf_counter() - t0:.0f}s", flush=True)
     return 0
 
 
@@ -348,14 +484,20 @@ def cmd_november(a) -> int:
         tables[name] = {a.month: pd.read_parquet(path)}
         if name.startswith("band"):
             tables[f"{name}_r100c"] = {a.month: r100c_table(tables[name][a.month], cfg)}
-    res = compare_engines(tables, md, cfg, variants(cfg), modes=tuple(a.mode), months=[a.month], baseline="reg100")
+        if name in (a.fill or ()):
+            for form in ("fill", "r100mE"):
+                tables[f"{name}_{form}"] = {a.month: fill_table(tables[name][a.month], cfg, form)}
+    vs = variants(cfg)
+    if a.variants:
+        vs = {k: v for k, v in vs.items() if k in a.variants}
+    res = compare_engines(tables, md, cfg, vs, modes=tuple(a.mode), months=[a.month], baseline="reg100")
     res.to_csv(out / a.csv, index=False)
     allr = res[res["month"] == "ALL"]
     for mode in a.mode:
         piv = allr[allr["mode"] == mode].pivot(index="policy", columns="variant", values="revenue")
         with pd.option_context("display.width", 250, "display.max_columns", 20):
             print(f"\nNovember revenue on the forecast market, {mode}")
-            print(piv[[v for v in variants(cfg) if v in piv.columns]].round(0).to_string())
+            print(piv[[v for v in vs if v in piv.columns]].round(0).to_string())
     print(f"-> {out / a.csv}")
     return 0
 
@@ -363,7 +505,7 @@ def cmd_november(a) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("plan", cmd_plan), ("matrix", cmd_matrix), ("november", cmd_november)):
+    for name, fn in (("plan", cmd_plan), ("pfplan", cmd_pfplan), ("matrix", cmd_matrix), ("november", cmd_november)):
         p = sub.add_parser(name)
         p.add_argument("--data-dir", required=True)
         p.add_argument("--work-dir", required=True)
@@ -376,6 +518,10 @@ def main(argv=None) -> int:
             p.add_argument("--variant", action="append", default=None,
                            help="NAME:key=value,... FullParams overrides; repeatable (shares the ladders)")
             p.add_argument("--month", nargs="+", default=list(PSEUDO_MONTHS))
+        elif name == "pfplan":
+            p.add_argument("--variant", action="append", required=True,
+                           help="NAME:key=value,... FullParams overrides; repeatable (shares the ladder)")
+            p.add_argument("--month", nargs="+", default=list(PSEUDO_MONTHS))
         elif name == "matrix":
             p.add_argument("--month", nargs="+", default=list(PSEUDO_MONTHS))
             p.add_argument("--mode", nargs="+", default=["maker", "taker"])
@@ -383,6 +529,11 @@ def main(argv=None) -> int:
             p.add_argument("--variants", nargs="*", default=None)
             p.add_argument("--no-probes", action="store_true")
             p.add_argument("--no-pf", action="store_true")
+            p.add_argument("--fill", nargs="*", default=None,
+                           help="planned strategies also settled with the largest reserve offer "
+                                "(<name>_fill) and with Regulation 100 - |x| (<name>_r100mE)")
+            p.add_argument("--holds", nargs="*", type=float, default=None,
+                           help="SOC targets of the hold probes (default: all of HOLD_TARGETS)")
             p.add_argument("--csv", default="faq_matrix.csv")
         else:
             p.add_argument("--bids", required=True)
@@ -390,6 +541,9 @@ def main(argv=None) -> int:
             p.add_argument("--mode", nargs="+", default=["maker", "taker"])
             p.add_argument("--csv", default="faq_november.csv")
             p.add_argument("--tables", nargs="*", default=None, help="extra bid tables as name=path.parquet")
+            p.add_argument("--fill", nargs="*", default=None,
+                           help="extra tables also settled with the largest reserve offer and with Regulation 100 - |x|")
+            p.add_argument("--variants", nargs="*", default=None)
     a = ap.parse_args(argv)
     return int(a.func(a) or 0)
 
