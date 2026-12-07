@@ -110,8 +110,10 @@ class FullParams:
     #: SOC margin of the FAQ objective's plan (MWh), for the SOC limits and the reserve cap;
     #: None: cfg.soc_margin_mwh. The legacy objective always uses cfg.soc_margin_mwh. The SOC
     #: path of always-clearing bids is exact under the sqrt convention, so the margin only
-    #: covers rounding of EMA's efficiency ("approximately 92.20 %", FAQ Q7)
-    plan_margin_mwh: float | None = 0.5
+    #: covers rounding of EMA's efficiency ("approximately 92.20 %", FAQ Q7). 0 earns the most
+    #: under every engine variant, also with an engine efficiency of 0.922 or 0.9215
+    #: (docs/strategy.md, "Decision evaluation")
+    plan_margin_mwh: float | None = 0.0
     #: largest charge MW (charging is banned inside events unless ``event_recharge`` allows it)
     charge_cap_mw: float = 50.0
     #: largest discharge MW outside event windows

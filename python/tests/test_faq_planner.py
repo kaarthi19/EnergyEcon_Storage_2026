@@ -168,7 +168,7 @@ def test_plan_config_and_params():
     cfg = Config()
     pc = plan_config(cfg, FullParams())
     assert pc.efficiency_conventions == ((pytest.approx(ETA), pytest.approx(ETA)),)
-    assert pc.soc_margin_mwh == 0.5  # the plan's margin (plan_margin_mwh)
+    assert pc.soc_margin_mwh == 0.0  # the plan's margin (plan_margin_mwh)
     assert plan_config(cfg, FullParams(plan_margin_mwh=None)).soc_margin_mwh == cfg.soc_margin_mwh
     assert plan_config(cfg, FullParams(objective="legacy")) == cfg  # 'auto': every convention, cfg's margin
     assert plan_config(cfg, FullParams(plan_margin_mwh=0.5)).soc_margin_mwh == 0.5

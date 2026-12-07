@@ -57,7 +57,7 @@ def planned(world):
 @pytest.fixture(scope="module")
 def planned_maxmin(world):
     p = FullParams(**BASE)
-    assert p.p_reg_two_sided == "maxmin" and p.plan_margin_mwh == 0.5  # the defaults
+    assert p.p_reg_two_sided == "maxmin" and p.plan_margin_mwh == 0.0  # the defaults
     return _plan(world, p)
 
 
@@ -65,7 +65,7 @@ def _check_offers(bids, frame, inf, two_sided: bool):
     check_complete(bids, MONTH)
     assert not errors(validate_table(to_table(bids), CFG, MONTH))
     m = inf["faq"]["soc_margin_mwh"]
-    assert m == 0.5
+    assert m == PARAMS.plan_margin_mwh == 0.0
     S = frame["soc_faq_start"].to_numpy()
     for i, pb in enumerate(bids):
         assert offered_capacity(pb) <= 100 + 1e-9  # Eq. (12f)
