@@ -26,7 +26,8 @@ d + P + C + R ≤ (S − 5 − m) × 0.922 / 0.5. The forecast ladder is cleared
 inside the LP, so our price impact on Regulation and Contingency is included. The bids offer
 exactly the reserves the plan values at the planned start-of-period SOC, at 0.01, on top of
 the always-clearing energy (discharge at 0.01, charge at 3000). The SOC is planned under the
-square-root convention only, with a margin m = 0.5 MWh (`plan_margin_mwh`).
+square-root convention only, with no margin (m = 0, `plan_margin_mwh`; the version of
+5 Dec used m = 0.5 MWh, see "Decision evaluation" below).
 
 **The open reading.** The FAQ lists Regulation with the upward products (Q8), but the market
 rules also limit Regulation by the headroom below 95 % (RC390 D.19A.4). Under that two-sided
@@ -38,7 +39,8 @@ the down row holds Regulation below what the up row allows, `maxmin` fills the g
 Contingency, which only the up row limits.
 
 **Walk-forward results** (Aug-Oct, plans made as for November, maker, revenue per 30 days in
-thousand S$; `faq` = strict cap in the clearing LP, `faq_2s` = the same plus the two-sided
+thousand S$; every FAQ plan in this table uses the margin of 5 Dec, m = 0.5 MWh, except the
+default row; `faq` = strict cap in the clearing LP, `faq_2s` = the same plus the two-sided
 Regulation row; worst = the lowest of nine engine variants: strict/no_eta/net in the LP,
 strict after clearing with pro rata, energy-first and AS-first cuts, and the two-sided row in
 the LP and after clearing with pro rata and energy-first cuts):
@@ -49,7 +51,8 @@ the LP and after clearing with pro rata and energy-first cuts):
 | FAQ objective, p = 0.25 | 1,526.3 | 1,042.9 | 999.2 | 1,212.6 / 1,245.7 / 2,111.5 | 65.9 |
 | FAQ objective, p = 0.5 | 1,395.6 | 1,256.7 | 1,083.0 | 1,118.1 / 1,152.2 / 1,908.6 | 57.1 |
 | FAQ objective, p = 1 | 1,325.0 | 1,308.1 | 1,206.3 | 1,044.6 / 1,071.6 / 1,850.6 | 53.7 |
-| **FAQ objective, maxmin (default)** | **1,414.6** | **1,414.6** | **1,414.6** | 1,111.0 / 1,133.5 / 1,990.3 | 64.7 |
+| FAQ objective, maxmin, m = 0.5 MWh (default 5-7 Dec) | 1,414.6 | 1,414.6 | 1,414.6 | 1,111.0 / 1,133.5 / 1,990.3 | 64.7 |
+| **FAQ objective, maxmin, m = 0 (default)** | **1,423.1** | **1,423.1** | **1,423.1** | 1,119.6 / 1,142.0 / 1,998.7 | 64.4 |
 | probe: band [60, 93] (pre-FAQ plan) | 1,527.5 | 793.5 | 793.5 | 1,210.9 / 1,254.7 / 2,108.2 | 74.8 |
 | probe: hold 60 MWh, Regulation 100 | 1,478.3 | 1,125.0 | 1,125.0 | | 60.0 |
 | probe: hold 53.65 MWh, Regulation 100 | 1,328.3 | 1,328.3 | 1,327.2 | | 53.6 |
@@ -63,7 +66,9 @@ ranks the same: p = 0 1,694.8k / 864.5k, `maxmin` 1,538.1k under both, Regulatio
 1,348.7k. In the `maxmin` plan Regulation earns 977.5k, Contingency 378.7k and energy 58.5k
 per 30 days; under p = 0 Regulation earns 1,452.8k, energy 98.1k and Contingency 10.2k.
 
-**Choice of p.** If the two-sided reading holds with probability q, the expected revenue
+**Choice of p** (m = 0.5 MWh; the same comparison with m = 0, p = 0.1 and p = 0.15 is in
+"Decision evaluation" and moves the break-even only to q = 0.18-0.21). If the two-sided
+reading holds with probability q, the expected revenue
 under the reference engine is 1,561.1 − 778.6 q for p = 0 and 1,414.6 for `maxmin`: they break
 even at q = 0.19 (at q = 0.31 under the energy-first `post` variant, 1,083.2k for p = 0).
 p = 0.25 is best only for q between 0.12 and 0.23 and is never far above the better of the
@@ -84,7 +89,9 @@ confirms the two-sided reading, keep `maxmin`** (p = 1 with one-sided offers ear
 - *Margin.* With always-clearing bids the SOC path under the square-root convention is
   exact, so the margin only covers EMA's "approximately 92.20 %" (0.922 instead of
   0.92195 moves the SOC by less than 0.1 MWh over a month). A margin of 0.5 MWh instead of
-  2 MWh earns +18.9k (`maxmin`, 1,385.4k → 1,404.3k) and +7.8k (p = 0).
+  2 MWh earns +18.9k (`maxmin`, 1,385.4k → 1,404.3k) and +7.8k (p = 0); no margin earns
+  a further +8.5k (`maxmin`, 1,414.6k → 1,423.1k) and +1.4k (p = 0) and is the default
+  since 7 Dec ("Decision evaluation").
 - *Charging inside event windows.* The pre-FAQ ban on charging inside calendar event windows
   is lifted for the FAQ objective (`no_charge_in_events` defaults to false there; the margin
   ban and the lead-2 h guard stay): a charge that lifts the SOC also unlocks reserves.
@@ -116,9 +123,11 @@ confirms the two-sided reading, keep `maxmin`** (p = 1 with one-sided offers ear
 
 **November.** Cleared against November's lead-2 h forecast market
 (`scripts/faq_engine_matrix.py november`: the stack and net-demand forecasts fitted at the
-Oct 31 cut), the default workbook (`maxmin`, `1f4e24d5...`) earns 1,137.6k for the 30 days
-under each of the fifteen FAQ engine variants (1,133.0k under the pre-FAQ engine), against 1,000.2k for Regulation only (+137.4k)
-and 770.2k for the pre-FAQ workbook. The p = 0 workbook earns 1,281.3k under the one-sided
+Oct 31 cut), the default workbook (`maxmin`, m = 0, `66a433c3...`) earns 1,146.3k for the
+30 days under each of the twelve FAQ engine variants (1,141.6k under the pre-FAQ engine),
+against 1,000.2k for Regulation only (+146.1k) and 770.2k for the pre-FAQ workbook; the
+workbook of 5 Dec (m = 0.5 MWh, `1f4e24d5...`) earned 1,137.6k. The other workbooks in this paragraph also use
+m = 0.5 MWh. The p = 0 workbook earns 1,281.3k under the one-sided
 reference engine and 607.7k under the two-sided one (589.7k at worst); p = 0.25: 1,239.5k /
 885.1k; p = 0.5: 1,142.6k / 1,030.7k; p = 1: 1,081.7k / 1,073.8k. The forecast market has no
 forecast error, so these numbers are optimistic in level but comparable across policies.
@@ -131,6 +140,146 @@ reserves). Offer prices must lie in [0, 4500] (Q14).
 
 The pre-FAQ strategy is kept as `objective = "legacy"` (with `capacity_rule = "strict"` it
 reproduces the pre-FAQ workbook) and is described in the next section.
+
+### Decision evaluation (7 Dec 2026)
+
+This subsection settles every candidate for the submission under every engine variant we
+can construct, and fixes the default. All runs use `scripts/faq_engine_matrix.py` (`plan`,
+`pfplan`, `matrix`, `november`) on the Aug-Oct walk-forward (plans made as for November,
+EMA's stack publication rule) and on November's lead-2 h forecast market. The thirteen
+variants are the pre-FAQ engine (`old`); six one-sided ones (strict, `no_eta` and `net`
+upward caps in the clearing LP; the strict cap applied after clearing with pro-rata,
+energy-first and AS-first cuts); and the same six with the two-sided Regulation row
+(Eq. (27d)). "Worst" is the lowest of the twelve FAQ variants. Revenue is per 30 days in
+thousand S$.
+
+**Decision table** (Aug-Oct, maker unless stated; cuts are the mean MW cut in a period with
+a cut × the periods with a cut per 30 days, under the reference variants; SOC is the
+start-of-period SOC under the reference one-sided engine; E / C / R is the revenue split
+under it; Nov is November's forecast market, maker):
+
+| Policy | faq | faq_2s | worst | old | taker faq / faq_2s | Aug / Sep / Oct (faq) | cut faq | cut faq_2s | SOC mean / min | E / C / R | Nov faq / faq_2s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **maxmin, m = 0 (default)** | **1,423.1** | **1,423.1** | **1,423.1** | 1,415.4 | 1,547.4 / 1,547.4 | 1,119.6 / 1,142.0 / 1,998.7 | 0 | 0 | 64.4 / 15.9 | 58.0 / 357.9 / 1,007.2 | 1,146.3 / 1,146.3 |
+| maxmin, m = 0.5 (default 5-7 Dec) | 1,414.6 | 1,414.6 | 1,414.6 | 1,407.2 | 1,538.1 / 1,538.1 | 1,111.0 / 1,133.5 / 1,990.3 | 0 | 0 | 64.7 / 15.9 | 58.5 / 378.7 / 977.5 | 1,137.6 / 1,137.6 |
+| p = 0, m = 0 (`faq_one_sided.toml`) | 1,562.5 | 796.0 | 794.0 | 1,547.0 | 1,695.8 / 879.3 | 1,247.6 / 1,276.3 / 2,154.3 | 0 | 58.3 × 1,409 | 75.8 / 25.1 | 100.4 / 10.2 / 1,451.9 | 1,285.6 / 622.5 |
+| p = 0, m = 0.5 | 1,561.1 | 782.5 | 780.4 | 1,545.9 | 1,694.8 / 864.5 | 1,246.3 / 1,274.6 / 2,153.3 | 0 | 59.2 × 1,412 | 76.2 / 25.1 | 98.1 / 10.2 / 1,452.8 | 1,281.3 / 607.7 |
+| p = 0.1, m = 0.5 | 1,549.4 | 936.4 | 934.7 | 1,533.6 | 1,684.6 / 1,030.7 | 1,242.3 / 1,266.1 / 2,130.6 | 0 | 47.4 × 1,408 | 70.9 / 25.1 | 77.7 / 10.6 / 1,461.1 | 1,274.0 / 740.9 |
+| p = 0.15, m = 0.5 | 1,543.3 | 975.2 | 973.5 | 1,527.7 | 1,678.3 / 1,073.2 | 1,235.5 / 1,260.3 / 2,125.0 | 0 | 43.8 × 1,397 | 69.2 / 24.2 | 72.7 / 10.6 / 1,460.1 | 1,270.3 / 771.1 |
+| p = 0.25, m = 0.5 | 1,526.3 | 1,042.9 | 999.2 | 1,512.7 | 1,659.5 / 1,145.2 | 1,212.6 / 1,245.7 / 2,111.5 | 0 | 36.8 × 1,371 | 65.9 / 21.4 | 62.8 / 9.3 / 1,454.3 | 1,239.5 / 885.1 |
+| p = 0.5, m = 0.5 | 1,395.6 | 1,256.7 | 1,083.0 | 1,390.2 | 1,513.3 / 1,364.8 | 1,118.1 / 1,152.2 / 1,908.6 | 0 | 28.8 × 539 | 57.1 / 9.4 | 43.7 / 3.5 / 1,348.4 | 1,142.6 / 1,030.7 |
+| p = 1, m = 0.5 | 1,325.0 | 1,308.1 | 1,206.3 | 1,323.8 | 1,438.5 / 1,417.5 | 1,044.6 / 1,071.6 / 1,850.6 | 0 | 38.0 × 22 | 53.7 / 5.7 | 13.2 / 0.4 / 1,311.3 | 1,081.7 / 1,073.8 |
+| maxmin plan, largest offers (`fill`) | 1,525.8 | 1,063.0 | 998.1 | 1,520.4 | 1,657.4 / 1,163.3 | 1,209.8 / 1,247.5 / 2,111.0 | 2.3 × 594 | 34.2 × 1,425 | 64.7 / 15.9 | 58.5 / 8.1 / 1,459.2 | 1,242.1 / 892.6 |
+| Regulation only (fallback) | 1,230.1 | 1,230.1 | 1,228.7 | 1,480.8 | 1,348.7 / 1,348.7 | 969.1 / 1,004.7 / 1,709.2 | 17.0 × 1,440 | 17.0 × 1,440 | 50.0 / 50.0 | 0 / 0 / 1,230.1 | 1,000.2 / 1,000.2 |
+| hold 60 MWh, Regulation 100 | 1,478.3 | 1,125.0 | 1,123.3 | 1,478.2 | 1,622.9 / 1,233.3 | 1,163.9 / 1,206.4 / 2,055.7 | 17.0 × 1 | 24.0 × 1,440 | 60.0 / 50.0 | −2.4 / 0 / 1,480.7 | 1,201.0 / 913.6 |
+| hold 53.65 MWh, Regulation 100 | 1,328.3 | 1,328.3 | 1,327.2 | 1,479.9 | 1,457.0 / 1,457.0 | 1,046.3 / 1,084.7 / 1,846.2 | 10.3 × 1,440 | 10.3 × 1,440 | 53.6 / 50.0 | −0.9 / 0 / 1,329.2 | 1,079.7 / 1,079.7 |
+| band [60, 93] (pre-FAQ plan) | 1,527.6 | 793.5 | 790.3 | 1,527.5 | 1,675.2 / 882.4 | 1,211.0 / 1,254.8 / 2,108.2 | 17.0 × 1 | 54.6 × 1,424 | 74.8 / 50.0 | 81.0 / 0 / 1,446.6 | 1,243.8 / 627.0 |
+| band [60, 93] + Contingency on charge | 1,544.0 | 802.2 | 798.1 | 1,536.2 | 1,692.0 / 891.1 | 1,228.5 / 1,270.3 / 2,124.2 | 12.7 × 60 | 55.9 × 1,424 | 74.8 / 50.0 | 81.0 / 5.1 / 1,457.8 | 1,259.7 / 635.3 |
+| pre-FAQ plan (`legacy`) | 926.0 | 499.0 | 486.7 | 1,595.7 | 979.1 / 525.1 | 796.8 / 823.7 / 1,154.1 | 74.8 × 776 | 76.7 × 1,390 | 48.3 / 10.4 | 200.8 / 0 / 725.2 | 770.2 / 409.5 |
+| *perfect foresight*, maxmin, m = 0.5 | 1,446.0 | 1,446.0 | 1,446.0 | 1,452.3 | 1,579.8 / 1,579.8 | 1,143.4 / 1,180.1 / 2,005.8 | 0 | 0 | 64.5 / 5.7 | 108.9 / 380.2 / 956.8 | |
+| *perfect foresight*, p = 0, m = 0.5 | 1,582.1 | 873.9 | 709.7 | 1,576.6 | 1,726.1 / 937.0 | 1,275.8 / 1,315.1 / 2,146.8 | 0 | 55.4 × 1,399 | 75.8 / 5.7 | 120.9 / 16.1 / 1,445.1 | |
+| *perfect foresight*, p = 0.5, m = 0.5 | 1,447.3 | 1,305.5 | 1,032.4 | 1,432.5 | 1,562.0 / 1,409.7 | 1,159.3 / 1,191.7 / 1,982.6 | 0 | 32.0 × 550 | 57.8 / 5.7 | 93.1 / 6.5 / 1,347.6 | |
+
+The perfect-foresight rows (`pfplan`) plan the FAQ objective on each period's realised stack,
+net demand and requirements with the same grid, margin, ramp limit, terminal SOC and offers;
+they bound what better forecasts could add. The default reaches 98 % of its bound
+(1,414.6k against 1,446.0k at m = 0.5), p = 0 99 %. No FAQ plan with its planned offers
+is cut under any one-sided variant, and the max-min plans are cut under none of the
+twelve. The taker evaluation ranks
+the policies in the same order.
+
+**Expected value and regret over the reading of Regulation.** Let q be the probability that
+EMA's engine applies the two-sided Regulation row. Under the reference variants (strict
+cap, in the LP), maker:
+
+| Policy | one-sided | two-sided | regret if one-sided | regret if two-sided | q = 0 | q = 0.1 | q = 0.2 | q = 0.3 | q = 0.5 |
+|---|---|---|---|---|---|---|---|---|---|
+| **maxmin, m = 0** | 1,423.1 | **1,423.1** | 139.4 | **0** | 1,423.1 | 1,423.1 | 1,423.1 | **1,423.1** | **1,423.1** |
+| p = 0, m = 0 | **1,562.5** | 796.0 | **0** | 627.1 | **1,562.5** | 1,485.8 | 1,409.2 | 1,332.5 | 1,179.2 |
+| p = 0.1 | 1,549.4 | 936.4 | 13.1 | 486.7 | 1,549.4 | **1,488.1** | 1,426.8 | 1,365.5 | 1,242.9 |
+| p = 0.15 | 1,543.3 | 975.2 | 19.2 | 447.9 | 1,543.3 | 1,486.5 | 1,429.7 | 1,372.9 | 1,259.3 |
+| p = 0.25 | 1,526.3 | 1,042.9 | 36.2 | 380.2 | 1,526.3 | 1,478.0 | 1,429.6 | 1,381.3 | 1,284.6 |
+| maxmin plan, `fill` offers | 1,525.8 | 1,063.0 | 36.7 | 360.1 | 1,525.8 | 1,479.5 | **1,433.2** | 1,386.9 | 1,294.4 |
+| p = 0.5 | 1,395.6 | 1,256.7 | 166.9 | 166.4 | 1,395.6 | 1,381.7 | 1,367.8 | 1,353.9 | 1,326.1 |
+| p = 1 | 1,325.0 | 1,308.1 | 237.5 | 115.0 | 1,325.0 | 1,323.3 | 1,321.6 | 1,319.9 | 1,316.5 |
+| hold 60 MWh | 1,478.3 | 1,125.0 | 84.2 | 298.1 | 1,478.3 | 1,443.0 | 1,407.6 | 1,372.3 | 1,301.7 |
+| Regulation only | 1,230.1 | 1,230.1 | 332.4 | 193.0 | 1,230.1 | 1,230.1 | 1,230.1 | 1,230.1 | 1,230.1 |
+
+(p = 0.1 to 0.5 and the `fill` row use m = 0.5 MWh; with m = 0 they would gain about
+1-8k, which does not change the ranking.) p = 0.5 and p = 1 are dominated by the max-min
+plan under both readings. The max-min plan is the best choice for every q above 0.22 (the
+break-even against p = 0 is q = 0.18, against p = 0.1 0.21, against p = 0.15 and 0.25
+0.21, and against the `fill` offers 0.22). Below q = 0.18 a one-sided-leaning plan is
+better, by at most 139.4k (q = 0) and by 65.0k at q = 0.1; at q = 0.2 the best alternative gains only 10.1k. Taking
+the worst variant of each reading instead of the reference one lowers every non-max-min
+two-sided figure (p = 0.25: 999.2k, p = 0.5: 1,083.0k) and so moves the break-evens down.
+The taker evaluation gives the same break-evens (0.22 against p = 0.15 and against `fill`).
+The max-min plan has the smallest maximum regret (139.4k, 9.8 % of its revenue); every
+alternative that earns more under the one-sided reading risks 360-627k (24-40 %) if the
+two-sided reading holds.
+
+**Sensitivity** (maker; Aug-Oct faq / faq_2s / worst, then November faq / faq_2s; one
+setting changed at a time from the plan named):
+
+| Setting | Aug-Oct faq / faq_2s / worst | Nov faq / faq_2s |
+|---|---|---|
+| maxmin, margin 0 / 0.5 / 1 / 2 / 4 MWh | 1,423.1 / 1,414.6 / 1,408.2 / 1,395.2 / 1,366.3 (equal under every variant) | 1,146.3 / 1,137.6 / 1,130.6 / 1,116.6 / 1,086.3 |
+| p = 0, margin 0 / 0.5 / 1 / 2 / 4 MWh | faq 1,562.5 / 1,561.1 / 1,557.8 / 1,552.9 / 1,544.2; faq_2s 796.0 / 782.5 / 789.6 / 776.7 / 751.9 | 1,285.6 / 1,281.3 / 1,278.3 / 1,274.5 / 1,266.4 (faq) |
+| maxmin m = 0 settled with an engine efficiency of 0.922 (FAQ Q7 to the letter) | 1,423.1 / 1,422.0; post energy-first 1,423.1; post pro-rata two-sided 1,423.0 | |
+| maxmin m = 0 settled with an engine efficiency of 0.9215 (stress) | 1,416.2 / 1,416.2; post energy-first 1,421.2; post pro-rata two-sided 1,418.0 (m = 0.5: 1,413.9 / 1,413.9) | |
+| offered quantity, maxmin plan: planned (exactly feasible) / `fill` / Regulation 100 − \|x\| | 1,414.6 / 1,414.6 / 1,414.6; 1,525.8 / 1,063.0 / 998.1; 1,505.8 / 1,053.6 / 1,000.8 | 1,137.6 / 1,137.6; 1,242.1 / 892.6; 1,229.5 / 886.3 |
+| offered quantity, p = 0 plan: planned / `fill` / Regulation 100 − \|x\| | 1,561.1 / 782.5 / 780.4; 1,561.8 / 784.0 / 776.9; 1,536.1 / 772.3 / 765.6 | 1,281.3 / 607.7; 1,282.0 / 609.3; 1,255.9 / 597.5 |
+| stacked Contingency (`faq_stack = "contingency"` / `"none"`), maxmin m = 0 | 1,423.1 / 1,316.6 (equal under every variant) | 1,146.3 / 1,083.7 |
+| stacked Contingency on / off, p = 0 m = 0 | 1,562.5 / 1,554.8; faq_2s 796.0 / 777.8 | |
+| end-of-month SOC ≥ 50 / ≥ 5 MWh, maxmin m = 0.5 | 1,414.6 / 1,423.7 (both readings) | 1,137.6 / 1,146.7 |
+| end-of-month SOC ≥ 50 / ≥ 5 MWh, p = 0 m = 0.5 | 1,561.1 / 1,569.5; faq_2s 782.5 / 792.2 | 1,281.3 / 1,290.3 |
+| ramp limit 42 MW (default) / none / 20 / 70 MW, maxmin m = 0.5 | 1,414.6 / 1,418.0 / 1,417.7 / 1,415.9 (equal under every variant) | 1,137.6 / 1,141.5 / 1,134.4 / 1,139.7 |
+| ramp limit 42 MW / none, p = 0 m = 0 | 1,562.5 / 1,562.5; faq_2s 796.0 / 777.1 | 1,285.6 / 1,284.8 |
+| charging inside event windows allowed / banned, maxmin m = 0.5 | 1,414.6 / 1,404.3 | 1,137.6 / 1,127.0 |
+| union offers (`faq_offer = "union"`), p = 0.25 / 0.5 | 1,521.7 / 1,074.6 / 996.3; 1,411.3 / 1,319.6 / 1,085.3 | 1,239.1 / 903.7; 1,143.3 / 1,085.8 |
+
+What the sensitivities show:
+
+- *Margin.* The max-min plan loses 13-17k per MWh of margin, identically under every
+  variant and in each month (m = 0 against 0.5: +8.6k, +8.5k, +8.4k in Aug, Sep, Oct);
+  p = 0 loses 3-7k per MWh under the one-sided reading. The plan's SOC path is exact for
+  always-clearing bids; the only uncertainty is EMA's "approximately 92.20 %". With the
+  engine at 0.922 exactly the SOC ends a month at most 0.11 MWh above the plan and the
+  default loses at most 1.1k (the two-sided row binds a little earlier); with a stress
+  value of 0.9215 it ends up to 1.1 MWh below the plan and loses 6.9k, but still beats
+  m = 0.5 under the same stress. m = 0 is therefore the default.
+- *Offered quantity.* Offering the planned, exactly feasible reserves is what makes the
+  max-min plan robust. Offering the largest quantity the offered-MW rule allows (`fill`)
+  raises the one-sided revenue by 111k, because Regulation then fills to 100 MW where only
+  the two-sided row would cut it, but it removes the Contingency that replaces Regulation
+  in those periods and loses 352k under the two-sided reading. For p = 0 the planned
+  offer is already the largest feasible one, so `fill` changes almost nothing; the pre-FAQ
+  form Regulation 100 − |x| loses 25k.
+- *Stacked Contingency.* For p = 0, Contingency is stacked only on charging periods
+  (FAQ Q11) and adds 7.7k. In the max-min plan it also replaces the Regulation that the
+  two-sided row would cut at high SOC, so it is worth 106.6k: without it the max-min plan
+  falls to 1,316.6k, close to the 53.65 MWh hold (1,328.3k).
+- *Terminal floor.* Ending the month at ≥ 50 MWh, the team's decision, costs about 9k per
+  30 days (0.6 %) under both readings, in Aug-Oct and in November alike.
+- *Ramp limit.* The FAQ does not mention one. Removing our 42 MW limit is worth +3.4k on
+  Aug-Oct (+7.2k, −1.6k, +4.3k by month) and +3.9k in November for the max-min plan, 0 for
+  p = 0 (−18.9k under the two-sided reading), and 20 MW earns about as much as no limit;
+  the limit is kept as a conservative reading of "other prescribed operating constraints"
+  (Q12).
+
+**Recommendation.** Submit the max-min plan with no SOC margin (the default since 7 Dec,
+workbook `66a433c3...`). It earns 1,423.1k per 30 days on Aug-Oct and 1,146.3k on the
+November forecast market under all twelve FAQ variants, it is never cut, it beats
+Regulation only by 193.0k (146.1k in November), it maximises the expected revenue for any
+probability of the two-sided reading above about 0.22, and it has the smallest maximum
+regret of all candidates. The FAQ text favours the one-sided reading (Q8 groups Regulation with
+discharge, Primary and Contingency), but Q9 states the 5-95 % range for all four products
+and the market rules are two-sided (RC390 D.19A.4); we put the two-sided reading at about
+0.2, close to the break-even, where the expected loss of the max-min plan is at most about
+10k and its protection against a 627k loss is decisive. If EMA confirms the one-sided
+reading before the freeze, run `config/scenarios/faq_one_sided.toml` (+139.4k per 30 days
+under that reading; November 1,285.6k); if it confirms the two-sided reading, keep the
+default.
 
 ## Pre-FAQ strategy (`objective = "legacy"`)
 
@@ -647,12 +796,15 @@ with each config's Aug-Oct gain against the default under the same assumption, i
 - **BESS ramp rate.** Is an ESS ramp limit applied in the simulation (RC383 D.19.1.1A /
   D.19.1.2A), and at what rate? The plan assumes 42 MW per period (`bess_ramp_mw`); a
   faster or no limit costs nothing, a slower one would need a smaller value.
-- **SOC breaches.** If a cleared schedule would leave 5-95 %, is it clipped, rejected or
-  penalised, and is dispatch SOC-checked before clearing? The plan keeps a 2 MWh margin and
-  relies on every fixed band clearing in full (it did in every backtest and stress
-  scenario); a band that did not clear would shift the SOC for the rest of the month. A
-  config that makes every single miss safe (`s2_robust_c20_m12.toml`) costs about 27k / 38k
-  per 30 days; see `config/scenarios/README.md`, row S2b.
-- **End-of-month SOC.** Is there a requirement? The plan ends at 50 %.
+- **Regulation and the SOC headroom below 95 %** (open after the FAQ; put to EMA). Is
+  scheduled Regulation limited only by the energy above 5 % (Q8 as written) or also by the
+  headroom below 95 % (RC390 D.19A.4)? The default (max-min) is never cut under either
+  reading; if EMA confirms the one-sided reading, `config/scenarios/faq_one_sided.toml`
+  earns about +139k per 30 days more ("Decision evaluation").
+- **SOC breaches.** Answered by FAQ Q8/Q9: the engine limits the scheduled quantities so
+  that the SOC stays within 5-95 %, without penalty. The FAQ-aware plan offers only what
+  those limits allow at the planned SOC, which is exact because every band clears.
+- **End-of-month SOC.** The FAQ states no requirement. The team keeps ≥ 50 MWh; ending at
+  5 MWh would earn about +9k per 30 days.
 - **Folder layout.** If EMA's run folder does not hold the template workbook, pass
   `--template`.
