@@ -43,8 +43,8 @@ python3 -m venv .venv
 pip install -r requirements.txt -r requirements-figures.txt
 
 # unit tests on small synthetic markets; no EMA data needed (289 passed, 25 skipped; about 12 minutes)
-# (env -u keeps the slower data tests off even if BESSBID_DATA_DIR is set in your shell)
-env -u BESSBID_DATA_DIR python -m pytest -q
+# (as in run_all.sh, env -u clears BESSBID_DATA_DIR, which would turn on the slower data tests, and BESSBID_WORK_DIR)
+env -u BESSBID_DATA_DIR -u BESSBID_WORK_DIR python -m pytest -q
 
 # November bids, validation and figures (about 4 minutes)
 ./run_all.sh --skip-tests --data-dir "/path/to/ema bidding comp" --work-dir /path/to/work

@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite the archived code."
 title: "bessbid: a bidding algorithm for a 100 MW / 100 MWh battery in EMA's BESS Bidding Algorithm Hackathon"
-version: "v1.0-submission"
+version: "1.0.0"
 repository-code: "https://github.com/kaarthi19/bess-bidding-algorithm"
 license: MIT
 authors:
