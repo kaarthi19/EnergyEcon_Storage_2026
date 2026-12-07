@@ -328,3 +328,7 @@ def test_scenario_configs_load_and_only_change_what_they_say():
         assert load_config(SCEN / f"{name}.toml").efficiency_conventions == (conv,)
     assert load_config(SCEN / "s5_broad_predispatch.toml") == dataclasses.replace(CFG, strict_predispatch=False)
     assert load_config(SCEN / "s6_no_ramp.toml") == dataclasses.replace(CFG, bess_ramp_mw=0.0)
+    # the post-FAQ scenario changes only the weight of the two-sided Regulation reading
+    assert load_config(SCEN / "faq_one_sided.toml") == load_config(None)
+    assert load_strategy_options(SCEN / "faq_one_sided.toml") == {"full": {"p_reg_two_sided": 0.0}}
+    assert FullParams.from_mapping({"p_reg_two_sided": 0.0}).p_reg_two_sided == 0.0

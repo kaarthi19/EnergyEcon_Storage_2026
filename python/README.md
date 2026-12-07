@@ -18,9 +18,11 @@ a charge counted negatively in the 100 MW rule (Q11/Q12), √0.85 efficiency eac
 Because the FAQ leaves open whether Regulation is also limited by the headroom below 95 %,
 the default plan (`p_reg_two_sided = "maxmin"`) offers only what both readings schedule, so
 no reading cuts any offer. In walk-forward tests on August-October (maker) it earns
-1,414.6k S$ per 30 days under both readings of EMA's FAQ engine, against 1,230.1k for
-Regulation only and 926.0k for the pre-FAQ plan; if EMA confirms the one-sided reading,
-`p_reg_two_sided = 0` earns 1,561.1k (but 782.5k under the two-sided one). The full
+1,423.1k S$ per 30 days under every variant of EMA's FAQ engine we could construct,
+against 1,230.1k for Regulation only and 926.0k for the pre-FAQ plan; if EMA confirms the
+one-sided reading, `config/scenarios/faq_one_sided.toml` (`p_reg_two_sided = 0`) earns
+1,562.5k (but 796.0k under the two-sided one). The decision table behind this choice is in
+[`docs/strategy.md`](docs/strategy.md), "Decision evaluation". The full
 strategy description is in [`docs/strategy.md`](docs/strategy.md).
 
 The code is released under the MIT licence and archived on Zenodo; see Citation below. No
@@ -87,15 +89,18 @@ has these fingerprints, which `generate` writes to the manifest:
 
 | | SHA-256 |
 |---|---|
-| `submission.xlsx` | `1f4e24d50d2b8b1ddeeb0a760ae2b5129a862c0c5d029a80b715893b16de5938` |
-| bid table (`table_sha256`, independent of the xlsx writer) | `aebac2e1c9b0178d5ebde4bb727fcde825fece1404653556337070878b944b17` |
-| `submission.plan.csv` | `f610ea679952f479138652eadf7d8e1e0a7f3ed3381345231980d1d54e7c8213` |
+| `submission.xlsx` | `66a433c352c4e1a2a3bce82d9813248450e63094fb369ca532aa57b694866803` |
+| bid table (`table_sha256`, independent of the xlsx writer) | `54779305e5c07ba334ffc93f6e2d1faf40bbbc1df0c6cefe4d8ce71dfd3bd69f` |
+| `submission.plan.csv` | `7daa3fcce58736b636081bf777e53d181763574cd18edde3b9b8c69943f037cd` |
 
-These are the FAQ-aware default (`objective = "faq"`, `p_reg_two_sided = "maxmin"`) under
-EMA's timestamp notice of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`). With
-`p_reg_two_sided = 0` (for an EMA answer that Regulation is limited on the upward side only)
-the workbook is `231a334f...fbf55` (plan `295ab850...bdf9`). The pre-FAQ workbook
-(`objective = "legacy"`, `capacity_rule = "strict"`) was `d45c6e74...b0de`.
+These are the FAQ-aware default (`objective = "faq"`, `p_reg_two_sided = "maxmin"`,
+`plan_margin_mwh = 0`) under EMA's timestamp notice of 4 Dec 2026 (`stack_pub_rule =
+"ts_plus_28d"`). With `config/scenarios/faq_one_sided.toml` (`p_reg_two_sided = 0`, for an
+EMA answer that Regulation is limited on the upward side only) the workbook is
+`72fabb62d299a2317043944e8569a9093547e4a9b7265c511af21751aa9575c6` (table
+`7544bee6...339d`, plan `dd45e169...f019`). Earlier defaults: the FAQ-aware plan with a
+0.5 MWh margin (5-7 Dec) gave `1f4e24d5...5938`; the pre-FAQ workbook (`objective =
+"legacy"`, `capacity_rule = "strict"`) was `d45c6e74...b0de`.
 
 Running with `--config config/default.toml` or with no `--config` gives the same bytes.
 
@@ -241,9 +246,9 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
   | `offer_price_min`, `offer_price_max` | 0, 4500 | offer price bounds (FAQ Q14) |
   | `[strategy.full] objective` | `"faq"` | `"faq"`: the stage values include the reserves EMA's FAQ engine schedules at each start-of-period SOC (Eq. (31)-(35)); `"legacy"`: the pre-FAQ objective |
   | `[strategy.full] p_reg_two_sided` | `"maxmin"` | weight in [0, 1] of the two-sided Regulation reading, or `"maxmin"` (offer only what both readings schedule); 0 if EMA confirms the one-sided reading |
-  | `[strategy.full] faq_offer`, `faq_stack`, `plan_margin_mwh`, `soc_conventions` | `"one_sided"`, `"contingency"`, 0.5, `"auto"` | offered reserves (`"two_sided"`, `"union"`), the reserve stacked on Regulation, the SOC margin of the FAQ plan (MWh), the SOC conventions of the plan (sqrt only for `"faq"`) |
+  | `[strategy.full] faq_offer`, `faq_stack`, `plan_margin_mwh`, `soc_conventions` | `"one_sided"`, `"contingency"`, 0.0, `"auto"` | offered reserves (`"two_sided"`, `"union"`), the reserve stacked on Regulation, the SOC margin of the FAQ plan (MWh), the SOC conventions of the plan (sqrt only for `"faq"`) |
   | `[strategy.full] no_charge_in_events` | not set | ban charging in event windows; not set = true for `"legacy"`, false for `"faq"` |
-  | `soc_margin_mwh` | 2.0 | SOC margin inside 5-95 MWh kept by the legacy planner (the FAQ plan uses `plan_margin_mwh` = 0.5) |
+  | `soc_margin_mwh` | 2.0 | SOC margin inside 5-95 MWh kept by the legacy planner (the FAQ plan uses `plan_margin_mwh` = 0) |
   | `terminal_soc_frac` | 0.5 | minimum SOC at the end of the month, under every convention |
   | `bess_ramp_mw` | 42.0 | largest change of the energy schedule per period (0 = no limit) |
   | `gate_closure_min` | 65 | information cut: data for period T must be available by T - 65 min |
@@ -260,6 +265,11 @@ enforce rounding and the capacity rule. `write_submission` refuses tables that f
 
 ## If EMA answers our questions differently
 
+The one answer that still changes the FAQ-aware default is whether Regulation is also
+limited by the headroom below 95 %: if EMA says it is not, run
+`config/scenarios/faq_one_sided.toml`; if it says it is, keep the default. The other files
+in `config/scenarios/` predate the FAQ: they use the legacy objective, and most of the
+questions they answer are settled by the FAQ (see the status table in their README).
 [`config/scenarios/README.md`](config/scenarios/README.md) is a decision table: for each
 likely answer from EMA (capacity reading, SOC breaches, efficiency split, pre-dispatch
 reading, ramp limit, Regulation SOC rules, offer price limits) it names a ready config in

@@ -1,0 +1,8 @@
+# Use if EMA confirms that Regulation is limited by the SOC on the upward (discharge) side
+# only, as FAQ Q8 lists it (docs/strategy.md, "Decision evaluation"). The plan then values
+# and offers the reserves of the one-sided reading (p_reg_two_sided = 0): +139.4k per 30
+# days on the Aug-Oct walk-forward under that reading (1,562.5k against 1,423.1k), but
+# 627.1k less than the default if the two-sided reading holds. Everything else is the
+# default (FAQ objective, SOC margin 0 MWh, end-of-month SOC >= 50 MWh).
+[strategy.full]
+p_reg_two_sided = 0.0

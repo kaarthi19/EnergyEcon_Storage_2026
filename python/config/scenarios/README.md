@@ -1,5 +1,39 @@
 # Scenario configs: what to run when EMA answers
 
+## After EMA's FAQ (status on 7 Dec 2026)
+
+The default (`config/default.toml`) is the FAQ-aware max-min plan (`objective = "faq"`,
+`p_reg_two_sided = "maxmin"`, `plan_margin_mwh = 0`; workbook
+`66a433c352c4e1a2a3bce82d9813248450e63094fb369ca532aa57b694866803`). It is never cut under
+either reading of the one question the FAQ leaves open, so only one answer still calls for
+a different config:
+
+| If EMA says | Use config | Aug-Oct, maker, per 30 d, under that answer | November forecast market | Workbook SHA-256 |
+|---|---|---|---|---|
+| Regulation is limited by the SOC on the upward side only (FAQ Q8 as written) | `faq_one_sided.toml` (`p_reg_two_sided = 0`) | 1,562.5k against 1,423.1k for the default (+139.4k); 796.0k (−627.1k) if the two-sided reading holds after all | 1,285.6k against 1,146.3k | `72fabb62d299a2317043944e8569a9093547e4a9b7265c511af21751aa9575c6` |
+| Regulation also needs headroom below 95 % (RC390 D.19A.4) | keep `default.toml` | 1,423.1k (best of every plan tested) | 1,146.3k | as above |
+| No answer before the freeze | keep `default.toml` | best in expectation if P(two-sided) > 0.22; smallest maximum regret | | |
+| No BESS ramp limit (FAQ silent) | keep `default.toml` (a copy with `[market] bess_ramp_mw = 0` gains +3.4k, not worth a late change) | | +3.9k | |
+
+The evidence is in [`../../docs/strategy.md`](../../docs/strategy.md), "Decision
+evaluation". Status of the pre-FAQ scenarios below:
+
+| # | Question | Status after the FAQ |
+|---|---|---|
+| S1, S2 | SOC breaches: clip, reject or penalise? | answered (Q8/Q9: the engine limits the scheduled MW, no penalty); obsolete |
+| S3, S3' | capacity reading | answered (Q11/Q12: signed sum of scheduled quantities; the default uses `capacity_rule = "faq"`); obsolete |
+| S4 | efficiency split | answered (Q7: √0.85 each way; the FAQ plan uses it); obsolete |
+| S5 | broad pre-dispatch reading | not answered; Q17 restates the 65-minute gate, which the default meets under the strict reading; no change |
+| S6 | ramp limit | not answered; see the table above |
+| S7 | Regulation sustainable from stored energy | superseded by the FAQ's SOC rule (Q8/Q9) and its two-sided reading, which the default covers |
+| S8 | ties at the clearing price | answered (Q16: strict); the default's bands are never marginal; obsolete |
+| S9, S9' | offer price limits | answered (Q14: [0, 4500]); the default complies; obsolete |
+
+The files below are kept so that their numbers stay reproducible; each sets
+`objective = "legacy"` and would also need re-running under the FAQ objective before use.
+
+## Pre-FAQ scenarios (legacy objective)
+
 We sent EMA nine questions (capacity rule, SOC breaches, price-maker re-clearing,
 pre-dispatch reading, ties at the clearing price, ramp limit, blank rows, November process,
 IP). The submitted workbook assumes the cautious answer to each. This folder holds a ready
@@ -24,7 +58,7 @@ A scenario file holds only the keys it changes; everything else keeps the defaul
 `config/default.toml`. Keys of different files do not overlap except where noted, so two
 answers can be combined by copying both files' keys into one file (see "Combining answers").
 `scripts/scenario_matrix.sh` regenerates every scenario's November workbook (and, with
-`--evaluate`, its walk-forward) into a work dir. The default config gives the workbook
+`--evaluate`, its walk-forward) into a work dir. The pre-FAQ default config gave the workbook
 `d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` under EMA's stack
 publication rule of 4 Dec 2026 (`stack_pub_rule = "ts_plus_28d"`; under the earlier
 `"column"` reading it was `c6260df22a9262adfc8bc3ea4743f2502b21d0c93e0e070e35d1cc3d831ed1a5`).
@@ -54,7 +88,7 @@ and the capacity rows (S3) were checked period by period on the walk-forward's p
 (`evaluation_plan_<month>.csv`); offer price limits (S9) with
 `python -m bessbid validate <workbook> --config <file>` on the November workbooks.
 
-## Decision table
+### Decision table
 
 | # | If EMA says | Use config | Gain vs default, per 30 d (maker / taker) | Compliance under that answer (Aug-Oct) | Risk |
 |---|---|---|---|---|---|
@@ -74,7 +108,7 @@ and the capacity rows (S3) were checked period by period on the walk-forward's p
 | S9 | Offer prices limited to [-1000, 1000] (or to the training maximum) | **switch to `s9_offer_cap1000.toml`** (`s9_offer_cap2058.toml` for the training-max cap) | 0 / 0 (same Aug-Oct revenue: no charging period met an energy price above the cap) | default: 157 charge bands at 3000 in the November workbook break either cap; each `s9_*` workbook validates clean against its cap; SOC 7.0-93.0, 0 breaches | a charge band priced at 1000 fails to clear if the energy price exceeds 1000 (32 of 5904 training periods), which would shift the SOC like a single miss; none at 2058 |
 | S9' | Negative offer prices allowed | **keep `default.toml`** | 0 / 0 | - | none: the lowest training energy price is 133.76 |
 
-## November workbook fingerprints
+### November workbook fingerprints
 
 SHA-256 of the November workbook each config gives under EMA's stack publication rule of
 4 Dec 2026 (`scripts/scenario_matrix.sh` with the same data folder; every one passes `bessbid validate` against its own config). Only configs
@@ -83,7 +117,7 @@ default's workbook.
 
 | Config | Workbook SHA-256 |
 |---|---|
-| `default.toml` (submitted) | `d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` |
+| pre-FAQ `default.toml` (legacy objective, strict capacity rule; no longer the default) | `d45c6e743990b47dd44ae1a171946be0c815f7105218f2b2a1518ff45ff0b0de` |
 | `s1_pr_bands_events` | `7f32b66ad32308b201d1bbb4422e20e15eb25ddf5c604731b21ddc19795622b1` |
 | `s2_caps30` | `9f94eb71889c5d68b947d55d3456240e0377601bbc02d96af9ea2ad1494adfd6` |
 | `s2_margin6` | `75cf8764392ae706fb9dc264740ef5cd22e5f254c7bbf716106fa54256bc156d` |
@@ -102,7 +136,7 @@ default's workbook.
 | `s9_offer_cap1000` | `2715285bb575d2e824010dad41c6c546afc7ff983fad2d615faba0b8319e1fcd` |
 | `s9_offer_cap2058` | `d114583e3e8bd0e0d8fd3143c3429e62bb83ee745b7d603add293c75e544b114` |
 
-## Notes
+### Notes
 
 - **S8, ties at the clearing price.** The planned energy bands are offered at 0.01
   (discharge) and 3000 (charge, or the S9 cap), Regulation at 0.01, Contingency (S3) at the
@@ -116,7 +150,7 @@ default's workbook.
   the Regulation that 50 % SOC sustains, so `--strategy regulation` stays valid under that
   answer.
 
-## Combining answers
+### Combining answers
 
 EMA will answer several questions at once. Put the keys of every config that applies into
 one new file in this folder (for example `combo_s3_s6b.toml`), so that
