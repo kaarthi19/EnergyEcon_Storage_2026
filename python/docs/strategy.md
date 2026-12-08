@@ -311,8 +311,9 @@ default.
 - *Reserve prices in the plan.* The forecast ladder that gives R̄(x) and K̄(x) in Eq. (34) is
   cleared with the offer (32) (Regulation min(100, 100 − x), Contingency only while
   charging), not with the max-min offer actually submitted, which offers Contingency in
-  1,413 of the 1,440 November periods (up to about 62 MW at idle and high SOC) and much
-  less than 100 MW of Regulation at low or high SOC (for example 37.6 MW at S = 77.7 MWh).
+  1,413 of the 1,440 November periods (up to 98.3 MW when idle at 94.3 MWh and 100 MW while
+  charging) and much less than 100 MW of Regulation at low or high SOC (for example 1.6 MW
+  at 94.3 MWh and 1.3 MW at 5.7 MWh).
   Since our offer is large against the Aug-Oct requirements (Regulation 105 MW, Contingency
   480 MW), the planned reserve prices are an approximation. This affects which SOC path the
   plan chooses, not the evaluated revenue, which every settlement above computes with the
