@@ -1,12 +1,12 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the archived code."
+message: "If you use this software, please cite it as below."
 title: "bessbid: a bidding algorithm for a 100 MW / 100 MWh battery in EMA's BESS Bidding Algorithm Hackathon"
 version: "1.0.0"
 repository-code: "https://github.com/kaarthi19/bess-bidding-algorithm"
 license: MIT
 authors:
   - family-names: "Gnapathy"
-    given-names: "Kaarthi A"
+    given-names: "Kaarthigeswaran A"
     affiliation: "University of California San Diego"
 keywords:
   - battery energy storage

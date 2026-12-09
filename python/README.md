@@ -26,7 +26,7 @@ one-sided reading, `config/scenarios/faq_one_sided.toml` (`p_reg_two_sided = 0`)
 [`docs/strategy.md`](docs/strategy.md), "Decision evaluation". The full
 strategy description is in [`docs/strategy.md`](docs/strategy.md).
 
-The code is released under the MIT licence and archived on Zenodo; see Citation below. No
+The code is released under the MIT licence; see Citation below. No
 competition data, and nothing derived from it, is stored in this repository (hackathon
 clause 21).
 
@@ -283,16 +283,16 @@ risk and its November workbook fingerprint. Switching means passing that file to
 
 ## Citation
 
-Cite the archived code using [`CITATION.cff`](CITATION.cff). The Zenodo record (metadata in
-[`.zenodo.json`](.zenodo.json)) stays embargoed until 12 December 2026, after the submission
-deadline; its DOI will be added here once the record is published.
+Cite the code using [`CITATION.cff`](CITATION.cff). The code has not yet been archived on
+Zenodo; [`.zenodo.json`](.zenodo.json) holds the metadata for a later deposit, and its DOI
+will be added here once the record is published.
 
 ## Licence
 
-The code is released under the [MIT licence](LICENSE), copyright (c) 2026 Kaarthi A
+The code is released under the [MIT licence](LICENSE), copyright (c) 2026 Kaarthigeswaran A
 Gnapathy. EMA's data is not covered by this licence: it stays under the hackathon's
 confidentiality terms (clause 21) and is not included.
 
 ## Contact
 
-Kaarthi A Gnapathy, University of California San Diego.
+Kaarthigeswaran A Gnapathy, University of California San Diego.

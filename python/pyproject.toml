@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "bessbid"
 version = "1.0.0"
 license = {text = "MIT"}
-authors = [{name = "Kaarthi A Gnapathy"}]
+authors = [{name = "Kaarthigeswaran A Gnapathy"}]
 description = "Bid generation for EMA's BESS bidding hackathon (November 2026)"
 readme = "README.md"
 requires-python = ">=3.10"
